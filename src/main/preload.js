@@ -39,6 +39,7 @@ contextBridge.exposeInMainWorld('deskboxAPI', {
   showInFolder: (itemId) => ipcRenderer.invoke('deskbox:show-in-folder', itemId),
   updateItem: (itemId, patch) => ipcRenderer.invoke('deskbox:update-item', { itemId, patch }),
   removeItem: (itemId) => ipcRenderer.invoke('deskbox:remove-item', itemId),
+  clearAllItems: () => ipcRenderer.invoke('deskbox:clear-all-items'),
   reorderItems: (orderedIds) => ipcRenderer.invoke('deskbox:reorder-items', orderedIds),
   deleteDesktopOriginals: (itemIds) => ipcRenderer.invoke('deskbox:delete-desktop-originals', itemIds),
   startDragOut: (itemId) => ipcRenderer.send('deskbox:start-drag-out', itemId),

@@ -19,7 +19,7 @@ const { resolveFileEntry, scanDesktopShortcuts } = require('./shortcutResolver')
 // Window dimensions (includes shadow padding so transparent window doesn't clip glow)
 const COLLAPSED_SIZE = { width: 84, height: 84 };
 const EXPANDED_SIZE = { width: 440, height: 440 };
-const SETTINGS_SIZE = { width: 306, height: 506 };
+const SETTINGS_SIZE = { width: 306, height: 546 };
 
 let mainWindow = null;
 let settingsWindow = null;
@@ -729,6 +729,16 @@ function setupIpcHandlers() {
     const item = store.getState().items.find((i) => i.id === itemId);
     cleanupItemVaultFile(item);
     return store.removeItem(itemId);
+  });
+
+  ipcMain.handle('deskbox:clear-all-items', () => {
+    const items = store.getState().items;
+    for (const item of items) {
+      cleanupItemVaultFile(item);
+    }
+    const res = store.clearAllItems();
+    broadcastState(res.state);
+    return res;
   });
 
   ipcMain.handle('deskbox:reorder-items', (_event, orderedIds) => {

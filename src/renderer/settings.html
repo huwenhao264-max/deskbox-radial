@@ -223,6 +223,52 @@
       pointer-events: none;
       white-space: nowrap;
     }
+    .confirm-mask {
+      position: fixed;
+      inset: 0;
+      border-radius: 18px;
+      background: rgba(4, 4, 6, 0.84);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 20px;
+      z-index: 30;
+    }
+    .confirm-box {
+      width: 100%;
+      background: #0f0f13;
+      border: 1px solid rgba(255, 255, 255, 0.18);
+      border-radius: 14px;
+      padding: 16px;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+      box-shadow: 0 14px 32px rgba(0, 0, 0, 0.85);
+    }
+    .confirm-title {
+      font-size: 13.5px;
+      font-weight: 700;
+      color: #ffffff;
+    }
+    .confirm-desc {
+      font-size: 12px;
+      line-height: 1.55;
+      color: #d4d4d8;
+    }
+    .confirm-btns {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 8px;
+    }
+    .mini-btn.danger-solid {
+      background: rgba(239, 68, 68, 0.22);
+      border-color: rgba(239, 68, 68, 0.45);
+      color: #fecaca;
+      font-weight: 600;
+    }
+    .mini-btn.danger-solid:hover {
+      background: rgba(239, 68, 68, 0.34);
+    }
     .hidden { display: none !important; }
   </style>
 </head>
@@ -285,9 +331,24 @@
         <input type="checkbox" id="optLaunchAtStartup" class="toggle" />
       </label>
 
-      <div class="footer-btns">
-        <button id="btnResetPos" class="mini-btn">重置位置</button>
-        <button id="btnQuit" class="mini-btn danger">退出软件</button>
+      <div class="footer-btns" style="grid-template-columns:1fr;border-top:1px solid rgba(255,255,255,0.08);padding-top:8px;margin-top:auto;">
+        <button id="btnClearAll" class="mini-btn danger">一键移除所有图标</button>
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;">
+          <button id="btnResetPos" class="mini-btn">重置位置</button>
+          <button id="btnQuit" class="mini-btn danger">退出软件</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Pure-Black Confirm Clear All Modal -->
+  <div id="clearConfirmMask" class="confirm-mask hidden">
+    <div class="confirm-box">
+      <div class="confirm-title">确认一键移除</div>
+      <div id="clearConfirmDesc" class="confirm-desc">确定要移除圆盘内的全部图标吗？</div>
+      <div class="confirm-btns">
+        <button id="btnCancelClear" class="mini-btn">取消</button>
+        <button id="btnConfirmClear" class="mini-btn danger-solid">确定移除</button>
       </div>
     </div>
   </div>
@@ -299,7 +360,10 @@
     const elToast = document.getElementById('toast');
     const elOpacity = document.getElementById('optDiscOpacity');
     const elOpacityVal = document.getElementById('opacityValue');
+    const elClearMask = document.getElementById('clearConfirmMask');
+    const elClearDesc = document.getElementById('clearConfirmDesc');
     let toastTimer = null;
+    let currentItemCount = 0;
 
     function showToast(msg) {
       elToast.textContent = msg;
@@ -309,6 +373,7 @@
     }
 
     function applyState(state) {
+      currentItemCount = Array.isArray(state && state.items) ? state.items.length : 0;
       const s = (state && state.settings) || {};
       const pct = Math.round((typeof s.discOpacity === 'number' ? s.discOpacity : 0.62) * 100);
       elOpacity.value = String(pct);
@@ -328,7 +393,13 @@
 
     document.getElementById('btnClose').addEventListener('click', () => api.closeSettings());
     document.addEventListener('keydown', (e) => {
-      if (e.key === 'Escape') api.closeSettings();
+      if (e.key === 'Escape') {
+        if (!elClearMask.classList.contains('hidden')) {
+          elClearMask.classList.add('hidden');
+        } else {
+          api.closeSettings();
+        }
+      }
     });
 
     elOpacity.addEventListener('input', (e) => {
@@ -388,6 +459,27 @@
       if (res && res.addedCount > 0) {
         showToast(`已收纳 ${res.addedCount} 个图标`);
         await promptDesktopCleanup(res.desktopCandidates);
+      }
+    });
+
+    document.getElementById('btnClearAll').addEventListener('click', () => {
+      if (currentItemCount === 0) {
+        showToast('圆盘里目前没有图标');
+        return;
+      }
+      elClearDesc.textContent = `确定要移除圆盘内的全部 ${currentItemCount} 个图标吗？此操作仅清空收纳盒，不会删除电脑中已安装的软件本体。`;
+      elClearMask.classList.remove('hidden');
+    });
+
+    document.getElementById('btnCancelClear').addEventListener('click', () => {
+      elClearMask.classList.add('hidden');
+    });
+
+    document.getElementById('btnConfirmClear').addEventListener('click', async () => {
+      elClearMask.classList.add('hidden');
+      const res = await api.clearAllItems();
+      if (res && res.removedCount > 0) {
+        showToast(`已清空全部 ${res.removedCount} 个图标`);
       }
     });
 

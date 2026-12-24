@@ -227,6 +227,15 @@ class DeskBoxStore {
     return { state: this.getState() };
   }
 
+  clearAllItems() {
+    const removedCount = this.data.items.length;
+    if (removedCount > 0) {
+      this.data.items = [];
+      this.save();
+    }
+    return { state: this.getState(), removedCount };
+  }
+
   reorderItems(orderedIds) {
     if (!Array.isArray(orderedIds) || orderedIds.length === 0) {
       return { state: this.getState() };

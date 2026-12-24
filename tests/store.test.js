@@ -64,6 +64,11 @@ test('DeskBoxStore initializes defaults and persists items & groups', () => {
   // Remove item
   const rmRes = store2.removeItem(first.id);
   assert.equal(rmRes.state.items.length, 1);
+
+  // Clear all items
+  const clearRes = store2.clearAllItems();
+  assert.equal(clearRes.removedCount, 1);
+  assert.equal(clearRes.state.items.length, 0);
 });
 
 test('shortcutResolver cleans Windows extensions and parses .url files', async () => {
