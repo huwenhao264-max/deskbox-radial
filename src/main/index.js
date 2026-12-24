@@ -19,7 +19,7 @@ const { resolveFileEntry, scanDesktopShortcuts } = require('./shortcutResolver')
 // Window dimensions (includes shadow padding so transparent window doesn't clip glow)
 const COLLAPSED_SIZE = { width: 84, height: 84 };
 const EXPANDED_SIZE = { width: 440, height: 440 };
-const SETTINGS_SIZE = { width: 306, height: 546 };
+const SETTINGS_SIZE = { width: 306, height: 584 };
 
 let mainWindow = null;
 let settingsWindow = null;
@@ -269,21 +269,52 @@ function openSettingsWindow() {
   });
 }
 
+function hideMainToTray() {
+  if (settingsWindow && !settingsWindow.isDestroyed()) {
+    settingsWindow.close();
+  }
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    if (isExpanded) {
+      isExpanded = false;
+      mainWindow.webContents.send('deskbox:expanded-changed', false);
+      const target = clampToDisplay(
+        anchorPosition ? anchorPosition.x : getDefaultAnchorPosition().x,
+        anchorPosition ? anchorPosition.y : getDefaultAnchorPosition().y,
+        COLLAPSED_SIZE.width,
+        COLLAPSED_SIZE.height
+      );
+      mainWindow.setBounds(
+        { x: target.x, y: target.y, width: COLLAPSED_SIZE.width, height: COLLAPSED_SIZE.height },
+        false
+      );
+    }
+    mainWindow.hide();
+  }
+  refreshTrayMenu();
+}
+
 function refreshTrayMenu() {
   if (!tray) return;
   const settings = store.getState().settings;
+  const visible = Boolean(mainWindow && !mainWindow.isDestroyed() && mainWindow.isVisible());
   const menu = Menu.buildFromTemplate([
+    {
+      label: visible ? '最小化到托盘（隐藏圆球）' : '显示桌面悬浮圆球',
+      click: () => {
+        if (!mainWindow || mainWindow.isDestroyed()) return;
+        if (mainWindow.isVisible()) {
+          hideMainToTray();
+        } else {
+          mainWindow.show();
+          refreshTrayMenu();
+        }
+      }
+    },
     {
       label: isExpanded ? '收起收纳盒' : '展开收纳盒',
       click: () => {
         if (mainWindow && !mainWindow.isVisible()) mainWindow.show();
         setExpandedState(!isExpanded);
-      }
-    },
-    {
-      label: '显示悬浮胶囊',
-      click: () => {
-        if (mainWindow) mainWindow.show();
       }
     },
     {
@@ -779,13 +810,7 @@ function setupIpcHandlers() {
   });
 
   ipcMain.on('deskbox:hide-to-tray', () => {
-    if (settingsWindow && !settingsWindow.isDestroyed()) {
-      settingsWindow.close();
-    }
-    if (mainWindow && !mainWindow.isDestroyed()) {
-      isExpanded = false;
-      mainWindow.hide();
-    }
+    hideMainToTray();
   });
 
   ipcMain.on('deskbox:quit', () => {

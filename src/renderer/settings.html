@@ -332,6 +332,7 @@
       </label>
 
       <div class="footer-btns" style="grid-template-columns:1fr;border-top:1px solid rgba(255,255,255,0.08);padding-top:8px;margin-top:auto;">
+        <button id="btnHideTray" class="mini-btn">最小化到托盘（隐藏桌面圆球）</button>
         <button id="btnClearAll" class="mini-btn danger">一键移除所有图标</button>
         <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;">
           <button id="btnResetPos" class="mini-btn">重置位置</button>
@@ -461,6 +462,8 @@
         await promptDesktopCleanup(res.desktopCandidates);
       }
     });
+
+    document.getElementById('btnHideTray').addEventListener('click', () => api.hideToTray());
 
     document.getElementById('btnClearAll').addEventListener('click', () => {
       if (currentItemCount === 0) {

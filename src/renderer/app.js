@@ -509,7 +509,7 @@ function openCenterContextMenu(x, y) {
     { label: '添加软件 / 快捷方式', onClick: handlePickFiles },
     { label: '一键导入桌面图标', onClick: handleScanDesktop },
     { label: '圆盘设置', onClick: () => api.openSettings() },
-    { label: '隐藏到系统托盘', onClick: () => api.hideToTray() },
+    { label: '最小化到托盘', onClick: () => api.hideToTray() },
     { label: '退出 DeskBox', danger: true, onClick: () => api.quitApp() }
   ]);
 }
