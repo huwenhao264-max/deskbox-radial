@@ -430,9 +430,86 @@ function setupIpcHandlers() {
 
   const getVaultDir = () => path.join(app.getPath('userData'), 'shortcuts');
 
+  const getDesktopDirs = () => {
+    const dirs = [];
+    try {
+      dirs.push(path.resolve(app.getPath('desktop')).toLowerCase());
+    } catch {
+      // ignore
+    }
+    if (process.platform === 'win32') {
+      const pub = path.resolve(path.join(process.env.PUBLIC || 'C:\\Users\\Public', 'Desktop')).toLowerCase();
+      if (!dirs.includes(pub)) dirs.push(pub);
+    }
+    return dirs;
+  };
+
+  const findDesktopCandidates = (items) => {
+    if (!Array.isArray(items) || items.length === 0) return [];
+    const desktopDirs = getDesktopDirs();
+    return items
+      .filter((item) => {
+        if (!item || !item.path || !item.vaultPath || !fs.existsSync(item.vaultPath)) return false;
+        if (item.ext !== '.lnk' && item.ext !== '.url') return false;
+        if (!fs.existsSync(item.path)) return false;
+        const parentDir = path.resolve(path.dirname(item.path)).toLowerCase();
+        return desktopDirs.includes(parentDir);
+      })
+      .map((item) => ({ id: item.id, name: item.name, path: item.path }));
+  };
+
+  const cleanupItemVaultFile = (item) => {
+    if (!item || !item.vaultPath) return;
+    const vaultDir = path.resolve(getVaultDir());
+    const resolvedVaultFile = path.resolve(item.vaultPath);
+    if (resolvedVaultFile.startsWith(vaultDir) && fs.existsSync(resolvedVaultFile)) {
+      try {
+        fs.unlinkSync(resolvedVaultFile);
+      } catch {
+        // ignore cleanup failure
+      }
+    }
+  };
+
+  const prepareDragOutFile = (item) => {
+    const dragDir = path.join(app.getPath('temp'), 'deskbox-drag');
+    if (!fs.existsSync(dragDir)) {
+      fs.mkdirSync(dragDir, { recursive: true });
+    }
+    const safeName = String(item.name || 'shortcut').replace(/[<>:"/\\|?*\x00-\x1f]/g, '_').trim() || 'shortcut';
+    const ext = (item.ext === '.lnk' || item.ext === '.url') ? item.ext : '.lnk';
+
+    // 1) If we have a vault shortcut backup (.lnk / .url), copy with clean display name
+    if (item.vaultPath && fs.existsSync(item.vaultPath)) {
+      const dest = path.join(dragDir, `${safeName}${ext}`);
+      fs.copyFileSync(item.vaultPath, dest);
+      return dest;
+    }
+
+    // 2) If original shortcut still exists, copy with clean display name
+    if (item.path && fs.existsSync(item.path) && (item.ext === '.lnk' || item.ext === '.url')) {
+      const dest = path.join(dragDir, `${safeName}${ext}`);
+      fs.copyFileSync(item.path, dest);
+      return dest;
+    }
+
+    // 3) On Windows, synthesize a clean .lnk pointing to targetPath so we don't move the real .exe
+    if (process.platform === 'win32' && item.targetPath && fs.existsSync(item.targetPath)) {
+      const dest = path.join(dragDir, `${safeName}.lnk`);
+      const ok = shell.writeShortcutLink(dest, 'create', { target: item.targetPath });
+      if (ok && fs.existsSync(dest)) return dest;
+    }
+
+    // 4) Fallback to existing file/folder path
+    if (item.path && fs.existsSync(item.path)) {
+      return item.path;
+    }
+    return null;
+  };
+
   ipcMain.handle('deskbox:add-files', async (_event, { filePaths, groupId }) => {
     if (!Array.isArray(filePaths) || filePaths.length === 0) {
-      return { state: store.getState(), addedCount: 0, skippedCount: 0 };
+      return { state: store.getState(), addedCount: 0, skippedCount: 0, desktopCandidates: [] };
     }
     const vaultDir = getVaultDir();
     const resolved = [];
@@ -440,11 +517,13 @@ function setupIpcHandlers() {
       const entry = await resolveFileEntry(fp, { app, shell, vaultDir });
       if (entry) resolved.push(entry);
     }
-    return store.addItems(resolved, groupId);
+    const added = store.addItems(resolved, groupId);
+    const desktopCandidates = findDesktopCandidates(added.addedItems);
+    return { ...added, desktopCandidates };
   });
 
   ipcMain.handle('deskbox:pick-files', async (_event, { groupId }) => {
-    if (!mainWindow || mainWindow.isDestroyed()) return { state: store.getState(), addedCount: 0 };
+    if (!mainWindow || mainWindow.isDestroyed()) return { state: store.getState(), addedCount: 0, desktopCandidates: [] };
     // Temporarily prevent blur-collapse while native dialog is open
     isDragging = true;
     try {
@@ -457,7 +536,7 @@ function setupIpcHandlers() {
         ]
       });
       if (result.canceled || !result.filePaths.length) {
-        return { state: store.getState(), addedCount: 0, skippedCount: 0 };
+        return { state: store.getState(), addedCount: 0, skippedCount: 0, desktopCandidates: [] };
       }
       const vaultDir = getVaultDir();
       const resolved = [];
@@ -466,8 +545,9 @@ function setupIpcHandlers() {
         if (entry) resolved.push(entry);
       }
       const added = store.addItems(resolved, groupId);
+      const desktopCandidates = findDesktopCandidates(added.addedItems);
       broadcastState(added.state);
-      return added;
+      return { ...added, desktopCandidates };
     } finally {
       isDragging = false;
     }
@@ -476,8 +556,107 @@ function setupIpcHandlers() {
   ipcMain.handle('deskbox:scan-desktop', async (_event, { groupId }) => {
     const entries = await scanDesktopShortcuts({ app, shell, vaultDir: getVaultDir() });
     const added = store.addItems(entries, groupId);
+    const desktopCandidates = findDesktopCandidates(added.addedItems);
     broadcastState(added.state);
-    return added;
+    return { ...added, desktopCandidates };
+  });
+
+  ipcMain.handle('deskbox:delete-desktop-originals', async (_event, itemIds) => {
+    if (!Array.isArray(itemIds) || itemIds.length === 0) {
+      return { deletedCount: 0, failedCount: 0 };
+    }
+    const items = store.getState().items;
+    const idSet = new Set(itemIds);
+    const candidates = findDesktopCandidates(items.filter((i) => idSet.has(i.id)));
+    let deletedCount = 0;
+    let failedCount = 0;
+
+    for (const c of candidates) {
+      try {
+        await shell.trashItem(c.path);
+        deletedCount += 1;
+      } catch (err) {
+        console.warn('[DeskBox] Failed to trash desktop shortcut:', c.path, err.message);
+        failedCount += 1;
+      }
+    }
+    return { deletedCount, failedCount };
+  });
+
+  ipcMain.on('deskbox:start-drag-out', (event, itemId) => {
+    const item = store.getState().items.find((i) => i.id === itemId);
+    if (!item) return;
+
+    const dragFilePath = prepareDragOutFile(item);
+    if (!dragFilePath) return;
+
+    let dragIcon = null;
+    if (item.iconDataUrl) {
+      try {
+        const img = nativeImage.createFromDataURL(item.iconDataUrl);
+        if (!img.isEmpty()) dragIcon = img.resize({ width: 32, height: 32 });
+      } catch {
+        // fallback below
+      }
+    }
+    if (!dragIcon || dragIcon.isEmpty()) {
+      dragIcon = nativeImage.createFromPath(path.join(__dirname, '../../assets/tray-icon.png'));
+    }
+
+    const dragStartTime = Date.now();
+    const fileName = path.basename(dragFilePath);
+    const desktopPath = path.join(app.getPath('desktop'), fileName);
+
+    isDragging = true;
+    try {
+      event.sender.startDrag({
+        file: dragFilePath,
+        icon: dragIcon
+      });
+    } catch (err) {
+      console.warn('[DeskBox] startDrag failed:', err.message);
+    } finally {
+      isDragging = false;
+    }
+
+    // Detect if the user dropped the icon onto the Windows Desktop; if so, remove it from DeskBox
+    setTimeout(() => {
+      try {
+        if (fs.existsSync(desktopPath)) {
+          const stat = fs.statSync(desktopPath);
+          if (stat.mtimeMs >= dragStartTime - 2000 || stat.ctimeMs >= dragStartTime - 2000) {
+            cleanupItemVaultFile(item);
+            const res = store.removeItem(item.id);
+            broadcastState(res.state);
+            if (mainWindow && !mainWindow.isDestroyed()) {
+              mainWindow.webContents.send('deskbox:notice', `已将「${item.name}」移回桌面`);
+            }
+          }
+        }
+      } catch {
+        // ignore stat errors
+      }
+    }, 350);
+  });
+
+  ipcMain.handle('deskbox:restore-to-desktop', (_event, itemId) => {
+    const item = store.getState().items.find((i) => i.id === itemId);
+    if (!item) return { ok: false, error: '未找到该图标' };
+    try {
+      const prepared = prepareDragOutFile(item);
+      if (!prepared) return { ok: false, error: '无法生成桌面快捷方式' };
+      const desktopDir = app.getPath('desktop');
+      const destPath = path.join(desktopDir, path.basename(prepared));
+      if (!fs.existsSync(destPath)) {
+        fs.copyFileSync(prepared, destPath);
+      }
+      cleanupItemVaultFile(item);
+      const res = store.removeItem(item.id);
+      broadcastState(res.state);
+      return { ok: true, state: res.state, name: item.name };
+    } catch (err) {
+      return { ok: false, error: err.message };
+    }
   });
 
   ipcMain.handle('deskbox:launch-item', async (_event, itemId) => {
@@ -548,17 +727,7 @@ function setupIpcHandlers() {
 
   ipcMain.handle('deskbox:remove-item', (_event, itemId) => {
     const item = store.getState().items.find((i) => i.id === itemId);
-    if (item && item.vaultPath) {
-      const vaultDir = path.resolve(getVaultDir());
-      const resolvedVaultFile = path.resolve(item.vaultPath);
-      if (resolvedVaultFile.startsWith(vaultDir) && fs.existsSync(resolvedVaultFile)) {
-        try {
-          fs.unlinkSync(resolvedVaultFile);
-        } catch {
-          // ignore cleanup failure
-        }
-      }
-    }
+    cleanupItemVaultFile(item);
     return store.removeItem(itemId);
   });
 

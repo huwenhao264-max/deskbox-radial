@@ -84,6 +84,25 @@
       </div>
     </div>
 
+    <!-- Confirm Delete Desktop Originals Modal -->
+    <div id="confirmDeleteSheet" class="sheet hidden">
+      <div class="sheet-card">
+        <div class="sheet-header">
+          <span>清理桌面原图标</span>
+          <button id="btnCloseConfirmDelete" class="sheet-close">×</button>
+        </div>
+        <div class="sheet-body">
+          <p id="confirmDeleteText" style="font-size:12px;line-height:1.55;color:#d4d4d8;">
+            已收纳桌面快捷方式并自动托管备份，是否将桌面上的原图标移入回收站？
+          </p>
+          <div class="sheet-footer-btns">
+            <button id="btnKeepDesktop" class="mini-btn">保留桌面图标</button>
+            <button id="btnTrashDesktop" class="mini-btn primary">删除桌面图标</button>
+          </div>
+        </div>
+      </div>
+    </div>
+
     <!-- Toast -->
     <div id="toast" class="toast hidden"></div>
   </div>

@@ -40,6 +40,9 @@ contextBridge.exposeInMainWorld('deskboxAPI', {
   updateItem: (itemId, patch) => ipcRenderer.invoke('deskbox:update-item', { itemId, patch }),
   removeItem: (itemId) => ipcRenderer.invoke('deskbox:remove-item', itemId),
   reorderItems: (orderedIds) => ipcRenderer.invoke('deskbox:reorder-items', orderedIds),
+  deleteDesktopOriginals: (itemIds) => ipcRenderer.invoke('deskbox:delete-desktop-originals', itemIds),
+  startDragOut: (itemId) => ipcRenderer.send('deskbox:start-drag-out', itemId),
+  restoreToDesktop: (itemId) => ipcRenderer.invoke('deskbox:restore-to-desktop', itemId),
 
   // Group operations
   addGroup: (name) => ipcRenderer.invoke('deskbox:add-group', name),
@@ -63,5 +66,10 @@ contextBridge.exposeInMainWorld('deskboxAPI', {
     const listener = (_event, state) => callback(state);
     ipcRenderer.on('deskbox:state-updated', listener);
     return () => ipcRenderer.removeListener('deskbox:state-updated', listener);
+  },
+  onNotice: (callback) => {
+    const listener = (_event, message) => callback(message);
+    ipcRenderer.on('deskbox:notice', listener);
+    return () => ipcRenderer.removeListener('deskbox:notice', listener);
   }
 });

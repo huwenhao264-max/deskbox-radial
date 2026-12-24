@@ -161,6 +161,7 @@ class DeskBoxStore {
 
     let addedCount = 0;
     let skippedCount = 0;
+    const addedItems = [];
 
     for (const entry of entries) {
       if (!entry || !entry.path) {
@@ -176,7 +177,7 @@ class DeskBoxStore {
       const groupId = entry.groupId && validGroupIds.has(entry.groupId) && entry.groupId !== 'all'
         ? entry.groupId
         : fallbackGroup;
-      this.data.items.push({
+      const newItem = {
         id: createId('app'),
         name: String(entry.name || path.basename(entry.path)).trim() || '未命名应用',
         path: entry.path,
@@ -189,14 +190,16 @@ class DeskBoxStore {
         addedAt: Date.now(),
         launchCount: 0,
         lastLaunchedAt: null
-      });
+      };
+      this.data.items.push(newItem);
+      addedItems.push({ ...newItem });
       addedCount += 1;
     }
 
     if (addedCount > 0) {
       this.save();
     }
-    return { state: this.getState(), addedCount, skippedCount };
+    return { state: this.getState(), addedCount, skippedCount, addedItems };
   }
 
   updateItem(itemId, patch) {

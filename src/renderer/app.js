@@ -192,10 +192,11 @@ function renderOrbit() {
     const pos = positions[idx];
     const node = document.createElement('div');
     node.className = `orbit-node${pos.compact ? ' compact' : ''}`;
+    node.draggable = true;
     node.style.left = `${pos.x}px`;
     node.style.top = `${pos.y}px`;
     node.style.transitionDelay = `${idx * 18}ms`;
-    node.title = item.name;
+    node.title = `${item.name}（拖到桌面可移回）`;
 
     const pad = document.createElement('div');
     pad.className = 'orbit-icon-pad';
@@ -218,6 +219,13 @@ function renderOrbit() {
 
     node.appendChild(pad);
     node.appendChild(label);
+
+    node.addEventListener('dragstart', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      elHoverLabel.classList.add('hidden');
+      api.startDragOut(item.id);
+    });
 
     node.addEventListener('mouseenter', () => {
       elHoverLabel.textContent = item.name;
@@ -323,6 +331,44 @@ function extractDroppedPaths(fileList) {
   return paths;
 }
 
+const elConfirmDeleteSheet = document.getElementById('confirmDeleteSheet');
+const elConfirmDeleteText = document.getElementById('confirmDeleteText');
+let pendingDesktopDeleteIds = [];
+
+function openConfirmDeleteModal(candidates) {
+  if (!Array.isArray(candidates) || candidates.length === 0) return;
+  pendingDesktopDeleteIds = candidates.map((c) => c.id);
+  if (candidates.length === 1) {
+    elConfirmDeleteText.textContent = `检测到「${candidates[0].name}」来自桌面且已自动托管备份，是否删除桌面上的原图标（移入回收站）？`;
+  } else {
+    elConfirmDeleteText.textContent = `检测到 ${candidates.length} 个图标来自桌面且已自动托管备份，是否同时删除桌面上的原图标（移入回收站）？`;
+  }
+  elConfirmDeleteSheet.classList.remove('hidden');
+}
+
+function closeConfirmDeleteModal() {
+  elConfirmDeleteSheet.classList.add('hidden');
+  pendingDesktopDeleteIds = [];
+}
+
+document.getElementById('btnCloseConfirmDelete').addEventListener('click', closeConfirmDeleteModal);
+document.getElementById('btnKeepDesktop').addEventListener('click', closeConfirmDeleteModal);
+document.getElementById('btnTrashDesktop').addEventListener('click', async () => {
+  const ids = [...pendingDesktopDeleteIds];
+  closeConfirmDeleteModal();
+  if (!ids.length) return;
+  const res = await api.deleteDesktopOriginals(ids);
+  if (res && res.deletedCount > 0) {
+    if (res.failedCount > 0) {
+      showToast(`已清理 ${res.deletedCount} 个，${res.failedCount} 个公共桌面图标需手动删除`);
+    } else {
+      showToast(`已删除 ${res.deletedCount} 个桌面图标`);
+    }
+  } else {
+    showToast('未能删除（可能需要管理员权限）');
+  }
+});
+
 async function handleDroppedFiles(fileList) {
   const paths = extractDroppedPaths(fileList);
   if (!paths.length) {
@@ -338,6 +384,9 @@ async function handleDroppedFiles(fileList) {
     renderAll();
     if (res.addedCount > 0) {
       showToast(`已收纳 ${res.addedCount} 个图标`);
+      if (res.desktopCandidates && res.desktopCandidates.length > 0) {
+        openConfirmDeleteModal(res.desktopCandidates);
+      }
     } else {
       showToast('这些图标已经在圆盘里了');
     }
@@ -418,6 +467,19 @@ function openItemContextMenu(x, y, item) {
     { label: '打开应用', onClick: () => api.launchItem(item.id) },
     { label: '打开所在位置', onClick: () => api.showInFolder(item.id) },
     {
+      label: '移回桌面',
+      onClick: async () => {
+        const res = await api.restoreToDesktop(item.id);
+        if (res && res.ok) {
+          appState = res.state;
+          renderAll();
+          showToast(`已将「${item.name}」移回桌面`);
+        } else {
+          showToast(`移回失败：${(res && res.error) || '未知错误'}`);
+        }
+      }
+    },
+    {
       label: '重命名',
       onClick: () => {
         editingItemId = item.id;
@@ -460,7 +522,12 @@ async function handlePickFiles() {
   if (res && res.state) {
     appState = res.state;
     renderAll();
-    if (res.addedCount > 0) showToast(`已收纳 ${res.addedCount} 个图标`);
+    if (res.addedCount > 0) {
+      showToast(`已收纳 ${res.addedCount} 个图标`);
+      if (res.desktopCandidates && res.desktopCandidates.length > 0) {
+        openConfirmDeleteModal(res.desktopCandidates);
+      }
+    }
   }
 }
 
@@ -471,6 +538,9 @@ async function handleScanDesktop() {
     renderAll();
     if (res.addedCount > 0) {
       showToast(`已导入 ${res.addedCount} 个桌面图标`);
+      if (res.desktopCandidates && res.desktopCandidates.length > 0) {
+        openConfirmDeleteModal(res.desktopCandidates);
+      }
     } else {
       showToast('未发现新的桌面快捷方式');
     }
@@ -552,7 +622,9 @@ elRenameInput.addEventListener('keydown', (e) => {
 // Keyboard Escape
 document.addEventListener('keydown', (e) => {
   if (e.key === 'Escape') {
-    if (!elRenameSheet.classList.contains('hidden')) {
+    if (!elConfirmDeleteSheet.classList.contains('hidden')) {
+      closeConfirmDeleteModal();
+    } else if (!elRenameSheet.classList.contains('hidden')) {
       closeRename();
     } else if (isExpanded) {
       api.setExpanded(false);
@@ -585,7 +657,7 @@ setupWindowDrag(elOrb, {
   onClick: () => api.setExpanded(true)
 });
 setupWindowDrag(elRadialDisc, {
-  ignoreSelector: '.orbit-node, .center-hub, .disc-controls, .empty-bottom-actions, .sheet, button, input'
+  ignoreSelector: '.orbit-node, .center-hub, .empty-bottom-actions, .sheet, button, input'
 });
 
 // Main-process push listeners
@@ -594,6 +666,9 @@ api.onStateUpdated((nextState) => {
   appState = nextState;
   renderAll();
 });
+if (typeof api.onNotice === 'function') {
+  api.onNotice((msg) => showToast(msg));
+}
 
 // ==================== 360° Silk-Wave Particle Ribbon FX ====================
 const FX_SIZE = 440;

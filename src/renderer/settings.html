@@ -363,15 +363,32 @@
       api.updateSettings({ launchAtStartup: e.target.checked });
     });
 
+    async function promptDesktopCleanup(candidates) {
+      if (!Array.isArray(candidates) || candidates.length === 0) return;
+      const ok = window.confirm(`检测到 ${candidates.length} 个桌面快捷方式已自动托管备份，是否将桌面上的原图标移入回收站？`);
+      if (!ok) return;
+      const del = await api.deleteDesktopOriginals(candidates.map((c) => c.id));
+      if (del && del.deletedCount > 0) {
+        showToast(`已删除 ${del.deletedCount} 个桌面图标`);
+      }
+    }
+
     document.getElementById('btnScanDesktop').addEventListener('click', async () => {
       const res = await api.scanDesktop('frequent');
-      if (res && res.addedCount > 0) showToast(`已导入 ${res.addedCount} 个桌面图标`);
-      else showToast('未发现新的桌面快捷方式');
+      if (res && res.addedCount > 0) {
+        showToast(`已导入 ${res.addedCount} 个桌面图标`);
+        await promptDesktopCleanup(res.desktopCandidates);
+      } else {
+        showToast('未发现新的桌面快捷方式');
+      }
     });
 
     document.getElementById('btnPickFiles').addEventListener('click', async () => {
       const res = await api.pickFiles('frequent');
-      if (res && res.addedCount > 0) showToast(`已收纳 ${res.addedCount} 个图标`);
+      if (res && res.addedCount > 0) {
+        showToast(`已收纳 ${res.addedCount} 个图标`);
+        await promptDesktopCleanup(res.desktopCandidates);
+      }
     });
 
     document.getElementById('btnResetPos').addEventListener('click', async () => {
