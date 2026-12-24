@@ -47,10 +47,10 @@
           "target": "portable",
           "arch": ["x64"]
         }
-      ],
-      "artifactName": "DeskBox-${version}-${target}.${ext}"
+      ]
     },
     "nsis": {
+      "artifactName": "DeskBox-${version}-Setup.${ext}",
       "oneClick": false,
       "allowToChangeInstallationDirectory": true,
       "createDesktopShortcut": true,
@@ -58,7 +58,7 @@
       "shortcutName": "DeskBox 桌面收纳盒"
     },
     "portable": {
-      "artifactName": "DeskBox-${version}-便携版.exe"
+      "artifactName": "DeskBox-${version}-Portable.${ext}"
     }
   }
 }
