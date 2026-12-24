@@ -1,0 +1,46 @@
+name: Build Windows EXE
+
+on:
+  push:
+    branches: [ main, master ]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Install dependencies
+        run: npm install
+
+      - name: Run tests
+        run: npm test
+
+      - name: Build Windows installer & portable exe
+        run: npm run build:win
+
+      - name: Upload Windows binaries as workflow artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: DeskBox-Windows-x64
+          path: |
+            dist/*.exe
+          if-no-files-found: error
+
+      - name: Publish GitHub Release with direct EXE downloads
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $tag = "v1.0.0-build-${{ github.run_number }}"
+          $files = Get-ChildItem -Path "dist\*.exe" | ForEach-Object { $_.FullName }
+          gh release create $tag $files --title "DeskBox v1.0.0 (Windows)" --notes "纯黑半透明 360° 桌面悬浮收纳圆盘（含丝绸波浪粒子流光）。包含免安装便携版与标准安装包，下载后直接运行即可。" --latest

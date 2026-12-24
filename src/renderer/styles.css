@@ -1,0 +1,709 @@
+:root {
+  --font-sans: "Segoe UI Variable", "Segoe UI", "Microsoft YaHei UI", system-ui, -apple-system, sans-serif;
+  --spring: cubic-bezier(0.22, 1, 0.36, 1);
+  --black-0: #050507;
+  --black-1: #0c0c0f;
+  --black-2: #16161b;
+  --black-3: #222229;
+  --border-dim: rgba(255, 255, 255, 0.12);
+  --border-bright: rgba(255, 255, 255, 0.28);
+  --text-main: #f4f4f5;
+  --text-sub: #a1a1aa;
+  --disc-opacity: 0.62;
+}
+
+* {
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
+  user-select: none;
+}
+
+html, body {
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  background: transparent;
+  font-family: var(--font-sans);
+  color: var(--text-main);
+  -webkit-font-smoothing: antialiased;
+}
+
+.hidden {
+  display: none !important;
+}
+
+/* ==================== Collapsed Pure-Black Floating Orb ==================== */
+.orb {
+  position: fixed;
+  top: 50%;
+  left: 50%;
+  width: 58px;
+  height: 58px;
+  margin-left: -29px;
+  margin-top: -29px;
+  border-radius: 50%;
+  background: radial-gradient(circle at 32% 28%, #27272a 0%, #111115 58%, #040406 100%);
+  border: 1.5px solid rgba(255, 255, 255, 0.18);
+  box-shadow:
+    0 10px 24px rgba(0, 0, 0, 0.72),
+    0 0 0 1px rgba(0, 0, 0, 0.9),
+    inset 0 1px 1px rgba(255, 255, 255, 0.16);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: transform 0.2s var(--spring), border-color 0.2s ease, box-shadow 0.2s ease, opacity 0.14s ease;
+}
+
+.orb:hover {
+  transform: scale(1.07);
+  border-color: rgba(255, 255, 255, 0.36);
+  box-shadow:
+    0 12px 28px rgba(0, 0, 0, 0.82),
+    0 0 14px rgba(255, 255, 255, 0.12),
+    inset 0 1px 1px rgba(255, 255, 255, 0.24);
+}
+
+.orb:active {
+  transform: scale(0.95);
+}
+
+.orb.drag-over {
+  transform: scale(1.12);
+  border-color: #ffffff;
+  box-shadow: 0 0 0 3px rgba(255, 255, 255, 0.28), 0 12px 28px rgba(0, 0, 0, 0.85);
+}
+
+body[data-expanded="true"] .orb {
+  opacity: 0;
+  pointer-events: none;
+  transform: scale(0.6);
+}
+
+/* ==================== Expanded 360° Pure-Black Radial Disc ==================== */
+.radial-disc {
+  position: fixed;
+  top: 50%;
+  left: 50%;
+  width: 408px;
+  height: 408px;
+  margin-left: -204px;
+  margin-top: -204px;
+  border-radius: 50%;
+  background: radial-gradient(
+    circle at 50% 45%,
+    rgba(18, 18, 22, var(--disc-opacity)) 0%,
+    rgba(6, 6, 8, var(--disc-opacity)) 62%,
+    rgba(2, 2, 4, calc(var(--disc-opacity) + 0.06)) 100%
+  );
+  backdrop-filter: blur(18px) saturate(135%);
+  border: 1.5px solid rgba(255, 255, 255, 0.16);
+  box-shadow:
+    0 18px 46px rgba(0, 0, 0, 0.62),
+    inset 0 1px 2px rgba(255, 255, 255, 0.12),
+    inset 0 -10px 24px rgba(0, 0, 0, 0.35);
+  overflow: hidden;
+  opacity: 0;
+  transform: scale(0.22);
+  pointer-events: none;
+  cursor: grab;
+  transition: opacity 0.18s var(--spring), transform 0.26s var(--spring);
+}
+
+.radial-disc:active {
+  cursor: grabbing;
+}
+
+body[data-expanded="true"] .radial-disc {
+  opacity: 1;
+  transform: scale(1);
+  pointer-events: auto;
+}
+
+.fx-canvas {
+  position: fixed;
+  top: 50%;
+  left: 50%;
+  width: 440px;
+  height: 440px;
+  margin-left: -220px;
+  margin-top: -220px;
+  pointer-events: none;
+  z-index: 20;
+  opacity: 0;
+  transition: opacity 0.25s ease;
+}
+
+body[data-expanded="true"] .fx-canvas {
+  opacity: 1;
+}
+
+.dial-rings {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+
+/* Center Hub Icon */
+.center-hub {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: 64px;
+  height: 64px;
+  margin-left: -32px;
+  margin-top: -32px;
+  border-radius: 50%;
+  background: radial-gradient(circle at 32% 28%, #2a2a30 0%, #121216 58%, #050507 100%);
+  border: 1.5px solid rgba(255, 255, 255, 0.24);
+  box-shadow:
+    0 8px 24px rgba(0, 0, 0, 0.85),
+    0 0 0 6px rgba(0, 0, 0, 0.55),
+    inset 0 1px 1px rgba(255, 255, 255, 0.2);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  z-index: 12;
+  transition: transform 0.18s var(--spring), border-color 0.18s ease, box-shadow 0.18s ease;
+}
+
+.center-hub:hover {
+  transform: scale(1.07);
+  border-color: rgba(255, 255, 255, 0.45);
+  box-shadow:
+    0 10px 26px rgba(0, 0, 0, 0.9),
+    0 0 0 6px rgba(255, 255, 255, 0.06),
+    inset 0 1px 1px rgba(255, 255, 255, 0.28);
+}
+
+.center-hub:active {
+  transform: scale(0.93);
+}
+
+/* Hover App Name Pill */
+.hover-label {
+  position: absolute;
+  left: 50%;
+  top: calc(50% + 42px);
+  transform: translateX(-50%);
+  background: rgba(5, 5, 7, 0.94);
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  color: #ffffff;
+  font-size: 11.5px;
+  font-weight: 600;
+  padding: 3px 10px;
+  border-radius: 999px;
+  max-width: 170px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  z-index: 15;
+  pointer-events: none;
+  box-shadow: 0 6px 16px rgba(0, 0, 0, 0.7);
+}
+
+/* Orbiting Software Nodes */
+.orbit-layer {
+  position: absolute;
+  inset: 0;
+  z-index: 8;
+}
+
+.orbit-node {
+  position: absolute;
+  width: 60px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 3px;
+  transform: translate(-50%, -50%) scale(0.5);
+  opacity: 0;
+  cursor: pointer;
+  transition:
+    transform 0.24s var(--spring),
+    opacity 0.2s ease;
+}
+
+body[data-expanded="true"] .orbit-node.ready {
+  transform: translate(-50%, -50%) scale(1);
+  opacity: 1;
+}
+
+.orbit-node:hover {
+  z-index: 14;
+}
+
+.orbit-node:hover .orbit-icon-pad {
+  transform: scale(1.16);
+  background: #24242b;
+  border-color: rgba(255, 255, 255, 0.44);
+  box-shadow: 0 8px 20px rgba(0, 0, 0, 0.8), 0 0 12px rgba(255, 255, 255, 0.12);
+}
+
+.orbit-node:active .orbit-icon-pad {
+  transform: scale(0.95);
+}
+
+.orbit-icon-pad {
+  width: 44px;
+  height: 44px;
+  border-radius: 50%;
+  background: radial-gradient(circle at 35% 30%, #202026, #0d0d10 80%);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  box-shadow: 0 5px 14px rgba(0, 0, 0, 0.68);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  transition: transform 0.16s var(--spring), background 0.16s ease, border-color 0.16s ease, box-shadow 0.16s ease;
+}
+
+.orbit-node.compact .orbit-icon-pad {
+  width: 38px;
+  height: 38px;
+}
+
+.orbit-icon-pad img {
+  width: 64%;
+  height: 64%;
+  object-fit: contain;
+  pointer-events: none;
+}
+
+.orbit-fallback {
+  font-size: 15px;
+  font-weight: 700;
+  color: #f4f4f5;
+  text-transform: uppercase;
+}
+
+.orbit-name {
+  font-size: 10.5px;
+  color: rgba(244, 244, 245, 0.78);
+  max-width: 64px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  text-align: center;
+  text-shadow: 0 1px 4px rgba(0, 0, 0, 0.95);
+}
+
+/* Empty State inside Disc */
+.empty-hint {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 9;
+}
+
+.empty-top-text {
+  position: absolute;
+  top: 76px;
+  left: 50%;
+  transform: translateX(-50%);
+  font-size: 12.5px;
+  color: var(--text-sub);
+  white-space: nowrap;
+  background: rgba(12, 12, 15, 0.85);
+  border: 1px dashed rgba(255, 255, 255, 0.18);
+  padding: 6px 14px;
+  border-radius: 999px;
+}
+
+.empty-bottom-actions {
+  position: absolute;
+  bottom: 72px;
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  gap: 8px;
+  pointer-events: auto;
+}
+
+/* Subtle Bottom Rim Utility Bar */
+.disc-controls {
+  position: absolute;
+  bottom: 14px;
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  z-index: 14;
+}
+
+.ctrl-dot {
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: rgba(18, 18, 22, 0.88);
+  color: rgba(244, 244, 245, 0.7);
+  font-size: 13px;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transition: background 0.15s ease, color 0.15s ease, border-color 0.15s ease;
+}
+
+.ctrl-dot:hover {
+  background: #27272f;
+  color: #ffffff;
+  border-color: rgba(255, 255, 255, 0.34);
+}
+
+.pager {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  background: rgba(14, 14, 18, 0.9);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  border-radius: 999px;
+  padding: 1px 6px;
+  font-size: 11px;
+  color: var(--text-sub);
+}
+
+.pager-btn {
+  border: none;
+  background: transparent;
+  color: var(--text-main);
+  cursor: pointer;
+  font-size: 13px;
+  padding: 0 3px;
+}
+
+/* External Drag & Drop Overlay */
+.drop-overlay {
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  background: rgba(5, 5, 7, 0.86);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  z-index: 25;
+  padding: 24px;
+}
+
+.drop-ring {
+  width: 100%;
+  height: 100%;
+  border-radius: 50%;
+  border: 2px dashed rgba(255, 255, 255, 0.55);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+}
+
+.drop-title {
+  font-size: 16px;
+  font-weight: 700;
+  color: #ffffff;
+}
+
+.drop-sub {
+  font-size: 12px;
+  color: var(--text-sub);
+}
+
+/* Pure-Black Settings / Rename Sheet */
+.sheet {
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  background: rgba(4, 4, 6, 0.82);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  z-index: 30;
+  padding: 38px;
+}
+
+.sheet-card {
+  width: 268px;
+  background: #0d0d10;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  border-radius: 16px;
+  box-shadow: 0 18px 40px rgba(0, 0, 0, 0.88);
+  overflow: hidden;
+}
+
+.sheet-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 11px 14px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.1);
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.sheet-close {
+  border: none;
+  background: transparent;
+  color: var(--text-sub);
+  font-size: 18px;
+  cursor: pointer;
+  line-height: 1;
+}
+
+.sheet-close:hover {
+  color: #ffffff;
+}
+
+.sheet-body {
+  padding: 12px 14px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.sheet-quick {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding-bottom: 6px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.slider-row {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding-bottom: 4px;
+}
+
+.slider-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 12px;
+  color: #e4e4e7;
+}
+
+.slider-val {
+  font-size: 11.5px;
+  color: var(--text-sub);
+  font-variant-numeric: tabular-nums;
+}
+
+.dark-range {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 100%;
+  height: 5px;
+  border-radius: 999px;
+  background: #27272a;
+  outline: none;
+  cursor: pointer;
+}
+
+.dark-range::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: #f4f4f5;
+  border: 2px solid #09090b;
+  box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.35);
+  cursor: pointer;
+  transition: transform 0.14s ease;
+}
+
+.dark-range::-webkit-slider-thumb:hover {
+  transform: scale(1.15);
+}
+
+.toggle-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 12px;
+  color: #e4e4e7;
+  cursor: pointer;
+}
+
+.mini-seg {
+  display: flex;
+  gap: 4px;
+  background: #18181c;
+  padding: 2px;
+  border-radius: 8px;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+}
+
+.mini-seg button {
+  border: none;
+  background: transparent;
+  color: #a1a1aa;
+  font-size: 11px;
+  padding: 3px 9px;
+  border-radius: 6px;
+  cursor: pointer;
+  font-family: inherit;
+}
+
+.mini-seg button.active {
+  background: #2e2e36;
+  color: #ffffff;
+  font-weight: 600;
+}
+
+.toggle {
+  appearance: none;
+  width: 34px;
+  height: 18px;
+  border-radius: 999px;
+  background: #27272a;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  position: relative;
+  cursor: pointer;
+  transition: background 0.16s ease;
+}
+
+.toggle::after {
+  content: "";
+  position: absolute;
+  top: 1.5px;
+  left: 2px;
+  width: 13px;
+  height: 13px;
+  border-radius: 50%;
+  background: #a1a1aa;
+  transition: transform 0.16s var(--spring), background 0.16s ease;
+}
+
+.toggle:checked {
+  background: #3f3f46;
+  border-color: rgba(255, 255, 255, 0.35);
+}
+
+.toggle:checked::after {
+  transform: translateX(15px);
+  background: #ffffff;
+}
+
+.mini-btn {
+  border: 1px solid rgba(255, 255, 255, 0.15);
+  background: #18181c;
+  color: #f4f4f5;
+  border-radius: 9px;
+  padding: 6px 11px;
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  font-family: inherit;
+  transition: background 0.15s ease, border-color 0.15s ease;
+}
+
+.mini-btn:hover {
+  background: #26262d;
+  border-color: rgba(255, 255, 255, 0.3);
+}
+
+.mini-btn.primary {
+  background: #f4f4f5;
+  color: #09090b;
+  border-color: transparent;
+  font-weight: 700;
+}
+
+.mini-btn.primary:hover {
+  background: #ffffff;
+}
+
+.mini-btn.danger {
+  color: #fca5a5;
+  border-color: rgba(239, 68, 68, 0.28);
+}
+
+.mini-btn.full {
+  width: 100%;
+}
+
+.sheet-footer-btns {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+  padding-top: 4px;
+}
+
+.dark-input {
+  width: 100%;
+  height: 34px;
+  border-radius: 9px;
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  background: #18181c;
+  color: #ffffff;
+  padding: 0 10px;
+  font-size: 12.5px;
+  font-family: inherit;
+  outline: none;
+  user-select: text;
+}
+
+.dark-input:focus {
+  border-color: rgba(255, 255, 255, 0.45);
+}
+
+/* Pure-Black Context Menu */
+.context-menu {
+  position: fixed;
+  min-width: 146px;
+  background: #0c0c0f;
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  border-radius: 12px;
+  padding: 5px;
+  box-shadow: 0 14px 32px rgba(0, 0, 0, 0.85);
+  z-index: 60;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.context-menu button {
+  border: none;
+  background: transparent;
+  color: #f4f4f5;
+  text-align: left;
+  padding: 7px 10px;
+  border-radius: 8px;
+  font-size: 12px;
+  cursor: pointer;
+  font-family: inherit;
+}
+
+.context-menu button:hover {
+  background: #1f1f26;
+}
+
+.context-menu button.danger {
+  color: #fca5a5;
+}
+
+/* Toast */
+.toast {
+  position: absolute;
+  left: 50%;
+  top: 26px;
+  transform: translateX(-50%);
+  background: #09090b;
+  color: #ffffff;
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  padding: 5px 12px;
+  border-radius: 999px;
+  font-size: 11.5px;
+  z-index: 40;
+  pointer-events: none;
+  white-space: nowrap;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.7);
+}

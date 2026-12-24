@@ -1,0 +1,54 @@
+const { contextBridge, ipcRenderer, webUtils } = require('electron');
+
+contextBridge.exposeInMainWorld('deskboxAPI', {
+  getState: () => ipcRenderer.invoke('deskbox:get-state'),
+  setExpanded: (expanded) => ipcRenderer.invoke('deskbox:set-expanded', expanded),
+  toggleExpand: () => ipcRenderer.invoke('deskbox:toggle-expand'),
+  moveWindow: (dx, dy) => ipcRenderer.send('deskbox:move-window', { dx, dy }),
+  endDrag: () => ipcRenderer.send('deskbox:end-drag'),
+  resetPosition: () => ipcRenderer.invoke('deskbox:reset-position'),
+
+  // File & App operations
+  getPathsFromFiles: (fileList) => {
+    const paths = [];
+    for (const file of fileList) {
+      try {
+        const p = webUtils.getPathForFile(file);
+        if (p) paths.push(p);
+      } catch {
+        if (file && file.path) paths.push(file.path);
+      }
+    }
+    return paths;
+  },
+  addFiles: (filePaths, groupId) => ipcRenderer.invoke('deskbox:add-files', { filePaths, groupId }),
+  pickFiles: (groupId) => ipcRenderer.invoke('deskbox:pick-files', { groupId }),
+  scanDesktop: (groupId) => ipcRenderer.invoke('deskbox:scan-desktop', { groupId }),
+  launchItem: (itemId) => ipcRenderer.invoke('deskbox:launch-item', itemId),
+  showInFolder: (itemId) => ipcRenderer.invoke('deskbox:show-in-folder', itemId),
+  updateItem: (itemId, patch) => ipcRenderer.invoke('deskbox:update-item', { itemId, patch }),
+  removeItem: (itemId) => ipcRenderer.invoke('deskbox:remove-item', itemId),
+  reorderItems: (orderedIds) => ipcRenderer.invoke('deskbox:reorder-items', orderedIds),
+
+  // Group operations
+  addGroup: (name) => ipcRenderer.invoke('deskbox:add-group', name),
+  renameGroup: (groupId, name) => ipcRenderer.invoke('deskbox:rename-group', { groupId, name }),
+  deleteGroup: (groupId) => ipcRenderer.invoke('deskbox:delete-group', groupId),
+
+  // Settings
+  updateSettings: (patch) => ipcRenderer.invoke('deskbox:update-settings', patch),
+  hideToTray: () => ipcRenderer.send('deskbox:hide-to-tray'),
+  quitApp: () => ipcRenderer.send('deskbox:quit'),
+
+  // Events from main process
+  onExpandedChanged: (callback) => {
+    const listener = (_event, expanded) => callback(expanded);
+    ipcRenderer.on('deskbox:expanded-changed', listener);
+    return () => ipcRenderer.removeListener('deskbox:expanded-changed', listener);
+  },
+  onStateUpdated: (callback) => {
+    const listener = (_event, state) => callback(state);
+    ipcRenderer.on('deskbox:state-updated', listener);
+    return () => ipcRenderer.removeListener('deskbox:state-updated', listener);
+  }
+});

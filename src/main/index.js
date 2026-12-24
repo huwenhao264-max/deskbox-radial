@@ -1,0 +1,487 @@
+const path = require('path');
+const {
+  app,
+  BrowserWindow,
+  ipcMain,
+  dialog,
+  shell,
+  screen,
+  Tray,
+  Menu,
+  nativeImage,
+  globalShortcut
+} = require('electron');
+
+const { DeskBoxStore } = require('./store');
+const { resolveFileEntry, scanDesktopShortcuts } = require('./shortcutResolver');
+
+// Window dimensions (includes shadow padding so transparent window doesn't clip glow)
+const COLLAPSED_SIZE = { width: 84, height: 84 };
+const EXPANDED_SIZE = { width: 440, height: 440 };
+
+let mainWindow = null;
+let tray = null;
+let store = null;
+let isExpanded = false;
+let anchorPosition = null; // { x, y } of collapsed circular orb
+let isDragging = false;
+let isQuitting = false;
+
+const gotLock = app.requestSingleInstanceLock();
+if (!gotLock) {
+  app.quit();
+}
+
+function getDefaultAnchorPosition() {
+  const { workArea } = screen.getPrimaryDisplay();
+  return {
+    x: workArea.x + workArea.width - COLLAPSED_SIZE.width - 42,
+    y: workArea.y + Math.round(workArea.height * 0.24)
+  };
+}
+
+function clampToDisplay(x, y, width, height) {
+  const display = screen.getDisplayNearestPoint({
+    x: Math.round(x + width / 2),
+    y: Math.round(y + height / 2)
+  });
+  const wa = display.workArea;
+  const clampedX = Math.max(wa.x + 8, Math.min(x, wa.x + wa.width - width - 8));
+  const clampedY = Math.max(wa.y + 8, Math.min(y, wa.y + wa.height - height - 8));
+  return { x: Math.round(clampedX), y: Math.round(clampedY) };
+}
+
+function computeExpandedBounds(anchor) {
+  // Center the 360-degree radial disc directly on the collapsed orb's center
+  const centerX = anchor.x + Math.round(COLLAPSED_SIZE.width / 2);
+  const centerY = anchor.y + Math.round(COLLAPSED_SIZE.height / 2);
+  const rawX = centerX - Math.round(EXPANDED_SIZE.width / 2);
+  const rawY = centerY - Math.round(EXPANDED_SIZE.height / 2);
+  const clamped = clampToDisplay(rawX, rawY, EXPANDED_SIZE.width, EXPANDED_SIZE.height);
+  return {
+    x: clamped.x,
+    y: clamped.y,
+    width: EXPANDED_SIZE.width,
+    height: EXPANDED_SIZE.height
+  };
+}
+
+function setExpandedState(nextExpanded) {
+  if (!mainWindow || mainWindow.isDestroyed()) return isExpanded;
+  if (nextExpanded === isExpanded) {
+    if (nextExpanded) {
+      mainWindow.show();
+      mainWindow.focus();
+    }
+    return isExpanded;
+  }
+
+  isExpanded = Boolean(nextExpanded);
+
+  if (isExpanded) {
+    const [curX, curY] = mainWindow.getPosition();
+    anchorPosition = { x: curX, y: curY };
+    const bounds = computeExpandedBounds(anchorPosition);
+    mainWindow.setBounds(bounds, false);
+    mainWindow.show();
+    mainWindow.focus();
+    mainWindow.webContents.send('deskbox:expanded-changed', true);
+  } else {
+    mainWindow.webContents.send('deskbox:expanded-changed', false);
+    const target = clampToDisplay(
+      anchorPosition ? anchorPosition.x : getDefaultAnchorPosition().x,
+      anchorPosition ? anchorPosition.y : getDefaultAnchorPosition().y,
+      COLLAPSED_SIZE.width,
+      COLLAPSED_SIZE.height
+    );
+    // Allow brief CSS collapse animation before shrinking window bounds
+    setTimeout(() => {
+      if (!mainWindow || mainWindow.isDestroyed() || isExpanded) return;
+      mainWindow.setBounds(
+        {
+          x: target.x,
+          y: target.y,
+          width: COLLAPSED_SIZE.width,
+          height: COLLAPSED_SIZE.height
+        },
+        false
+      );
+    }, 150);
+  }
+
+  refreshTrayMenu();
+  return isExpanded;
+}
+
+function applyAlwaysOnTop(enabled) {
+  if (!mainWindow || mainWindow.isDestroyed()) return;
+  mainWindow.setAlwaysOnTop(Boolean(enabled), 'floating');
+}
+
+function applyStartupSetting(enabled) {
+  try {
+    app.setLoginItemSettings({
+      openAtLogin: Boolean(enabled),
+      openAsHidden: false
+    });
+  } catch (err) {
+    console.warn('[DeskBox] Could not update login item settings:', err.message);
+  }
+}
+
+function registerGlobalToggleShortcut(accelerator) {
+  globalShortcut.unregisterAll();
+  if (!accelerator) return;
+  try {
+    globalShortcut.register(accelerator, () => {
+      if (!mainWindow || mainWindow.isDestroyed()) return;
+      if (!mainWindow.isVisible()) mainWindow.show();
+      setExpandedState(!isExpanded);
+    });
+  } catch (err) {
+    console.warn(`[DeskBox] Failed to register shortcut ${accelerator}:`, err.message);
+  }
+}
+
+function createWindow() {
+  const settings = store.getState().settings;
+  const savedPos = settings.windowPosition;
+  const initialPos = savedPos && typeof savedPos.x === 'number' && typeof savedPos.y === 'number'
+    ? clampToDisplay(savedPos.x, savedPos.y, COLLAPSED_SIZE.width, COLLAPSED_SIZE.height)
+    : getDefaultAnchorPosition();
+
+  anchorPosition = { ...initialPos };
+
+  mainWindow = new BrowserWindow({
+    x: initialPos.x,
+    y: initialPos.y,
+    width: COLLAPSED_SIZE.width,
+    height: COLLAPSED_SIZE.height,
+    frame: false,
+    transparent: true,
+    resizable: false,
+    maximizable: false,
+    minimizable: false,
+    fullscreenable: false,
+    skipTaskbar: true,
+    hasShadow: false,
+    alwaysOnTop: Boolean(settings.alwaysOnTop),
+    backgroundColor: '#00000000',
+    webPreferences: {
+      preload: path.join(__dirname, 'preload.js'),
+      contextIsolation: true,
+      nodeIntegration: false,
+      spellcheck: false
+    }
+  });
+
+  mainWindow.loadFile(path.join(__dirname, '../renderer/index.html'));
+
+  mainWindow.on('blur', () => {
+    if (isExpanded && !isDragging && store.getState().settings.autoCollapseOnBlur) {
+      setExpandedState(false);
+    }
+  });
+
+  mainWindow.on('close', (event) => {
+    if (!isQuitting) {
+      event.preventDefault();
+      mainWindow.hide();
+    }
+  });
+
+  if (process.argv.includes('--dev')) {
+    mainWindow.webContents.openDevTools({ mode: 'detach' });
+  }
+}
+
+function refreshTrayMenu() {
+  if (!tray) return;
+  const settings = store.getState().settings;
+  const menu = Menu.buildFromTemplate([
+    {
+      label: isExpanded ? '收起收纳盒' : '展开收纳盒',
+      click: () => {
+        if (mainWindow && !mainWindow.isVisible()) mainWindow.show();
+        setExpandedState(!isExpanded);
+      }
+    },
+    {
+      label: '显示悬浮胶囊',
+      click: () => {
+        if (mainWindow) mainWindow.show();
+      }
+    },
+    {
+      label: '重置到桌面右上角',
+      click: () => {
+        const pos = getDefaultAnchorPosition();
+        anchorPosition = pos;
+        store.updateSettings({ windowPosition: pos });
+        if (mainWindow && !mainWindow.isDestroyed()) {
+          if (isExpanded) {
+            mainWindow.setBounds(computeExpandedBounds(pos), false);
+          } else {
+            mainWindow.setPosition(pos.x, pos.y);
+          }
+          mainWindow.show();
+        }
+      }
+    },
+    { type: 'separator' },
+    {
+      label: '窗口始终置顶',
+      type: 'checkbox',
+      checked: Boolean(settings.alwaysOnTop),
+      click: (item) => {
+        const nextState = store.updateSettings({ alwaysOnTop: item.checked });
+        applyAlwaysOnTop(item.checked);
+        if (mainWindow && !mainWindow.isDestroyed()) {
+          mainWindow.webContents.send('deskbox:state-updated', nextState);
+        }
+      }
+    },
+    {
+      label: '开机自动启动',
+      type: 'checkbox',
+      checked: Boolean(settings.launchAtStartup),
+      click: (item) => {
+        const nextState = store.updateSettings({ launchAtStartup: item.checked });
+        applyStartupSetting(item.checked);
+        if (mainWindow && !mainWindow.isDestroyed()) {
+          mainWindow.webContents.send('deskbox:state-updated', nextState);
+        }
+      }
+    },
+    { type: 'separator' },
+    {
+      label: '退出 DeskBox',
+      click: () => {
+        isQuitting = true;
+        app.quit();
+      }
+    }
+  ]);
+  tray.setContextMenu(menu);
+}
+
+function createTray() {
+  const iconPath = path.join(__dirname, '../../assets/tray-icon.png');
+  const trayIcon = nativeImage.createFromPath(iconPath);
+  tray = new Tray(trayIcon);
+  tray.setToolTip('DeskBox 桌面收纳盒 (Alt+Space 展开/收起)');
+  tray.on('click', () => {
+    if (!mainWindow || mainWindow.isDestroyed()) return;
+    if (!mainWindow.isVisible()) mainWindow.show();
+    setExpandedState(!isExpanded);
+  });
+  refreshTrayMenu();
+}
+
+function setupIpcHandlers() {
+  ipcMain.handle('deskbox:get-state', () => ({
+    ...store.getState(),
+    expanded: isExpanded
+  }));
+
+  ipcMain.handle('deskbox:set-expanded', (_event, expanded) => {
+    return setExpandedState(Boolean(expanded));
+  });
+
+  ipcMain.handle('deskbox:toggle-expand', () => {
+    return setExpandedState(!isExpanded);
+  });
+
+  ipcMain.on('deskbox:move-window', (_event, { dx, dy }) => {
+    if (!mainWindow || mainWindow.isDestroyed()) return;
+    isDragging = true;
+    const [curX, curY] = mainWindow.getPosition();
+    const [w, h] = mainWindow.getSize();
+    const next = clampToDisplay(curX + Math.round(dx), curY + Math.round(dy), w, h);
+    mainWindow.setPosition(next.x, next.y);
+    if (!isExpanded) {
+      anchorPosition = { x: next.x, y: next.y };
+    } else {
+      anchorPosition = {
+        x: Math.round(next.x + (EXPANDED_SIZE.width - COLLAPSED_SIZE.width) / 2),
+        y: Math.round(next.y + (EXPANDED_SIZE.height - COLLAPSED_SIZE.height) / 2)
+      };
+    }
+  });
+
+  ipcMain.on('deskbox:end-drag', () => {
+    isDragging = false;
+    if (!mainWindow || mainWindow.isDestroyed()) return;
+    if (anchorPosition) {
+      store.updateSettings({ windowPosition: anchorPosition });
+    }
+  });
+
+  ipcMain.handle('deskbox:reset-position', () => {
+    const pos = getDefaultAnchorPosition();
+    anchorPosition = pos;
+    const state = store.updateSettings({ windowPosition: pos });
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      if (isExpanded) {
+        mainWindow.setBounds(computeExpandedBounds(pos), false);
+      } else {
+        mainWindow.setPosition(pos.x, pos.y);
+      }
+    }
+    return state;
+  });
+
+  ipcMain.handle('deskbox:add-files', async (_event, { filePaths, groupId }) => {
+    if (!Array.isArray(filePaths) || filePaths.length === 0) {
+      return { state: store.getState(), addedCount: 0, skippedCount: 0 };
+    }
+    const resolved = [];
+    for (const fp of filePaths) {
+      const entry = await resolveFileEntry(fp, { app, shell });
+      if (entry) resolved.push(entry);
+    }
+    return store.addItems(resolved, groupId);
+  });
+
+  ipcMain.handle('deskbox:pick-files', async (_event, { groupId }) => {
+    if (!mainWindow || mainWindow.isDestroyed()) return { state: store.getState(), addedCount: 0 };
+    const wasAutoCollapse = store.getState().settings.autoCollapseOnBlur;
+    // Temporarily prevent blur-collapse while native dialog is open
+    isDragging = true;
+    try {
+      const result = await dialog.showOpenDialog(mainWindow, {
+        title: '选择要收纳到 DeskBox 的软件或快捷方式',
+        properties: ['openFile', 'multiSelections'],
+        filters: [
+          { name: '应用程序与快捷方式', extensions: ['lnk', 'exe', 'url', 'bat', 'cmd', 'msi'] },
+          { name: '所有文件', extensions: ['*'] }
+        ]
+      });
+      if (result.canceled || !result.filePaths.length) {
+        return { state: store.getState(), addedCount: 0, skippedCount: 0 };
+      }
+      const resolved = [];
+      for (const fp of result.filePaths) {
+        const entry = await resolveFileEntry(fp, { app, shell });
+        if (entry) resolved.push(entry);
+      }
+      return store.addItems(resolved, groupId);
+    } finally {
+      isDragging = false;
+      if (!wasAutoCollapse) {
+        // no-op
+      }
+    }
+  });
+
+  ipcMain.handle('deskbox:scan-desktop', async (_event, { groupId }) => {
+    const entries = await scanDesktopShortcuts({ app, shell });
+    return store.addItems(entries, groupId);
+  });
+
+  ipcMain.handle('deskbox:launch-item', async (_event, itemId) => {
+    const state = store.getState();
+    const item = state.items.find((i) => i.id === itemId);
+    if (!item) return { ok: false, error: '未找到该应用' };
+
+    const errMsg = await shell.openPath(item.path);
+    if (errMsg) {
+      // Fallback to targetPath if .lnk failed
+      if (item.targetPath && item.targetPath !== item.path) {
+        const fallbackErr = await shell.openPath(item.targetPath);
+        if (fallbackErr) {
+          return { ok: false, error: fallbackErr };
+        }
+      } else {
+        return { ok: false, error: errMsg };
+      }
+    }
+
+    const updatedState = store.recordLaunch(itemId);
+    if (updatedState.settings.autoCollapseOnLaunch && isExpanded) {
+      setExpandedState(false);
+    }
+    return { ok: true, state: updatedState };
+  });
+
+  ipcMain.handle('deskbox:show-in-folder', (_event, itemId) => {
+    const item = store.getState().items.find((i) => i.id === itemId);
+    if (!item) return false;
+    shell.showItemInFolder(item.path);
+    return true;
+  });
+
+  ipcMain.handle('deskbox:update-item', (_event, { itemId, patch }) => {
+    return store.updateItem(itemId, patch);
+  });
+
+  ipcMain.handle('deskbox:remove-item', (_event, itemId) => {
+    return store.removeItem(itemId);
+  });
+
+  ipcMain.handle('deskbox:reorder-items', (_event, orderedIds) => {
+    return store.reorderItems(orderedIds);
+  });
+
+  ipcMain.handle('deskbox:add-group', (_event, name) => {
+    return store.addGroup(name);
+  });
+
+  ipcMain.handle('deskbox:rename-group', (_event, { groupId, name }) => {
+    return store.renameGroup(groupId, name);
+  });
+
+  ipcMain.handle('deskbox:delete-group', (_event, groupId) => {
+    return store.deleteGroup(groupId);
+  });
+
+  ipcMain.handle('deskbox:update-settings', (_event, patch) => {
+    const nextState = store.updateSettings(patch);
+    if ('alwaysOnTop' in patch) applyAlwaysOnTop(patch.alwaysOnTop);
+    if ('launchAtStartup' in patch) applyStartupSetting(patch.launchAtStartup);
+    if ('shortcut' in patch) registerGlobalToggleShortcut(patch.shortcut);
+    refreshTrayMenu();
+    return nextState;
+  });
+
+  ipcMain.on('deskbox:hide-to-tray', () => {
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      isExpanded = false;
+      mainWindow.hide();
+    }
+  });
+
+  ipcMain.on('deskbox:quit', () => {
+    isQuitting = true;
+    app.quit();
+  });
+}
+
+app.on('second-instance', () => {
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    mainWindow.show();
+    setExpandedState(true);
+  }
+});
+
+app.whenReady().then(() => {
+  const dataFile = path.join(app.getPath('userData'), 'deskbox-data.json');
+  store = new DeskBoxStore(dataFile);
+
+  setupIpcHandlers();
+  createWindow();
+  createTray();
+
+  const settings = store.getState().settings;
+  registerGlobalToggleShortcut(settings.shortcut);
+});
+
+app.on('will-quit', () => {
+  globalShortcut.unregisterAll();
+});
+
+app.on('window-all-closed', () => {
+  if (process.platform !== 'darwin') {
+    app.quit();
+  }
+});
