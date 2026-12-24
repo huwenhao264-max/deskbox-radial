@@ -54,7 +54,6 @@ function setExpandedUI(expanded) {
   hideContextMenu();
   elHoverLabel.classList.add('hidden');
   if (!isExpanded) {
-    elSettingsSheet.classList.add('hidden');
     elRenameSheet.classList.add('hidden');
   } else {
     renderOrbit();
@@ -66,23 +65,11 @@ function applyDiscOpacity(value) {
   const numeric = typeof value === 'number' && !Number.isNaN(value) ? value : 0.62;
   const clamped = Math.max(0.2, Math.min(0.95, numeric));
   document.documentElement.style.setProperty('--disc-opacity', clamped.toFixed(2));
-  const pct = Math.round(clamped * 100);
-  const slider = document.getElementById('optDiscOpacity');
-  const valEl = document.getElementById('opacityValue');
-  if (slider) slider.value = String(pct);
-  if (valEl) valEl.textContent = `${pct}%`;
 }
 
 function syncSettingsUI() {
   const s = appState.settings || {};
   applyDiscOpacity(typeof s.discOpacity === 'number' ? s.discOpacity : 0.62);
-  const fxEnabled = s.particleTrail !== false;
-  const fxToggle = document.getElementById('optParticleTrail');
-  if (fxToggle) fxToggle.checked = fxEnabled;
-  document.getElementById('optAlwaysOnTop').checked = Boolean(s.alwaysOnTop);
-  document.getElementById('optAutoCollapseLaunch').checked = Boolean(s.autoCollapseOnLaunch);
-  document.getElementById('optAutoCollapseBlur').checked = Boolean(s.autoCollapseOnBlur);
-  document.getElementById('optLaunchAtStartup').checked = Boolean(s.launchAtStartup);
   updateParticleFX();
 }
 
@@ -417,7 +404,7 @@ function openCenterContextMenu(x, y) {
   showContextMenu(x, y, [
     { label: '添加软件 / 快捷方式', onClick: handlePickFiles },
     { label: '一键导入桌面图标', onClick: handleScanDesktop },
-    { label: '圆盘设置', onClick: () => elSettingsSheet.classList.remove('hidden') },
+    { label: '圆盘设置', onClick: () => api.openSettings() },
     { label: '隐藏到系统托盘', onClick: () => api.hideToTray() },
     { label: '退出 DeskBox', danger: true, onClick: () => api.quitApp() }
   ]);
@@ -472,18 +459,7 @@ document.getElementById('btnEmptyScan').addEventListener('click', (e) => {
 });
 document.getElementById('btnSettings').addEventListener('click', (e) => {
   e.stopPropagation();
-  elSettingsSheet.classList.remove('hidden');
-});
-document.getElementById('btnCloseSettings').addEventListener('click', () => {
-  elSettingsSheet.classList.add('hidden');
-});
-document.getElementById('btnScanDesktop').addEventListener('click', async () => {
-  elSettingsSheet.classList.add('hidden');
-  await handleScanDesktop();
-});
-document.getElementById('btnPickFiles').addEventListener('click', async () => {
-  elSettingsSheet.classList.add('hidden');
-  await handlePickFiles();
+  api.openSettings();
 });
 
 // Paging (buttons & mouse wheel)
@@ -502,44 +478,10 @@ document.getElementById('btnNextPage').addEventListener('click', (e) => {
   changePage(1);
 });
 elRadialDisc.addEventListener('wheel', (e) => {
-  if (!elSettingsSheet.classList.contains('hidden')) return;
   if (Math.abs(e.deltaY) > 10) {
     changePage(e.deltaY > 0 ? 1 : -1);
   }
 }, { passive: true });
-
-// Settings toggles & opacity slider
-const elOpacitySlider = document.getElementById('optDiscOpacity');
-elOpacitySlider.addEventListener('input', (e) => {
-  const val = Number(e.target.value) / 100;
-  applyDiscOpacity(val);
-});
-elOpacitySlider.addEventListener('change', async (e) => {
-  const val = Math.round(Number(e.target.value)) / 100;
-  appState = await api.updateSettings({ discOpacity: val });
-});
-document.getElementById('optParticleTrail').addEventListener('change', async (e) => {
-  appState = await api.updateSettings({ particleTrail: e.target.checked });
-  updateParticleFX();
-});
-document.getElementById('optAlwaysOnTop').addEventListener('change', async (e) => {
-  appState = await api.updateSettings({ alwaysOnTop: e.target.checked });
-});
-document.getElementById('optAutoCollapseLaunch').addEventListener('change', async (e) => {
-  appState = await api.updateSettings({ autoCollapseOnLaunch: e.target.checked });
-});
-document.getElementById('optAutoCollapseBlur').addEventListener('change', async (e) => {
-  appState = await api.updateSettings({ autoCollapseOnBlur: e.target.checked });
-});
-document.getElementById('optLaunchAtStartup').addEventListener('change', async (e) => {
-  appState = await api.updateSettings({ launchAtStartup: e.target.checked });
-});
-document.getElementById('btnResetPos').addEventListener('click', async () => {
-  appState = await api.resetPosition();
-  elSettingsSheet.classList.add('hidden');
-  showToast('已重置位置');
-});
-document.getElementById('btnQuit').addEventListener('click', () => api.quitApp());
 
 // Rename modal
 function closeRename() {
@@ -568,8 +510,6 @@ document.addEventListener('keydown', (e) => {
   if (e.key === 'Escape') {
     if (!elRenameSheet.classList.contains('hidden')) {
       closeRename();
-    } else if (!elSettingsSheet.classList.contains('hidden')) {
-      elSettingsSheet.classList.add('hidden');
     } else if (isExpanded) {
       api.setExpanded(false);
     }

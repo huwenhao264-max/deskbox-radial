@@ -1,0 +1,379 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline';" />
+  <title>DeskBox 圆盘设置</title>
+  <style>
+    :root {
+      --font-sans: "Segoe UI Variable", "Segoe UI", "Microsoft YaHei UI", system-ui, -apple-system, sans-serif;
+      --spring: cubic-bezier(0.22, 1, 0.36, 1);
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; user-select: none; }
+    html, body {
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: transparent;
+      font-family: var(--font-sans);
+      color: #f4f4f5;
+      -webkit-font-smoothing: antialiased;
+    }
+    .card {
+      width: 100%;
+      height: 100%;
+      background: rgba(11, 11, 14, 0.96);
+      border: 1.5px solid rgba(255, 255, 255, 0.16);
+      border-radius: 18px;
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+    }
+    .header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 13px 16px;
+      border-bottom: 1px solid rgba(255, 255, 255, 0.1);
+      -webkit-app-region: drag;
+      cursor: grab;
+    }
+    .header-title {
+      font-size: 13.5px;
+      font-weight: 700;
+      letter-spacing: 0.3px;
+    }
+    .close-btn {
+      -webkit-app-region: no-drag;
+      width: 26px;
+      height: 26px;
+      border-radius: 8px;
+      border: 1px solid transparent;
+      background: transparent;
+      color: #a1a1aa;
+      font-size: 18px;
+      line-height: 1;
+      cursor: pointer;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+    .close-btn:hover {
+      background: rgba(255, 255, 255, 0.08);
+      color: #ffffff;
+    }
+    .body {
+      flex: 1;
+      padding: 14px 16px 16px;
+      display: flex;
+      flex-direction: column;
+      gap: 11px;
+      overflow-y: auto;
+    }
+    .quick-group {
+      display: flex;
+      flex-direction: column;
+      gap: 7px;
+      padding-bottom: 8px;
+      border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+    }
+    .mini-btn {
+      border: 1px solid rgba(255, 255, 255, 0.15);
+      background: #18181d;
+      color: #f4f4f5;
+      border-radius: 10px;
+      padding: 8px 12px;
+      font-size: 12.5px;
+      font-weight: 500;
+      cursor: pointer;
+      font-family: inherit;
+      transition: background 0.15s ease, border-color 0.15s ease;
+    }
+    .mini-btn:hover {
+      background: #25252d;
+      border-color: rgba(255, 255, 255, 0.3);
+    }
+    .mini-btn.danger {
+      color: #fca5a5;
+      border-color: rgba(239, 68, 68, 0.3);
+    }
+    .mini-btn.danger:hover {
+      background: rgba(239, 68, 68, 0.14);
+    }
+    .slider-row {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      padding: 2px 0 4px;
+    }
+    .slider-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-size: 12.5px;
+      color: #e4e4e7;
+    }
+    .slider-val {
+      font-size: 12px;
+      color: #a1a1aa;
+      font-variant-numeric: tabular-nums;
+    }
+    .dark-range {
+      -webkit-appearance: none;
+      appearance: none;
+      width: 100%;
+      height: 5px;
+      border-radius: 999px;
+      background: #27272a;
+      outline: none;
+      cursor: pointer;
+    }
+    .dark-range::-webkit-slider-thumb {
+      -webkit-appearance: none;
+      appearance: none;
+      width: 15px;
+      height: 15px;
+      border-radius: 50%;
+      background: #ffffff;
+      border: 2px solid #09090b;
+      box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.35);
+      cursor: pointer;
+    }
+    .row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-size: 12.5px;
+      color: #e4e4e7;
+      cursor: pointer;
+    }
+    .mini-seg {
+      display: flex;
+      gap: 4px;
+      background: #18181d;
+      padding: 2px;
+      border-radius: 8px;
+      border: 1px solid rgba(255, 255, 255, 0.12);
+    }
+    .mini-seg button {
+      border: none;
+      background: transparent;
+      color: #a1a1aa;
+      font-size: 11.5px;
+      padding: 4px 10px;
+      border-radius: 6px;
+      cursor: pointer;
+      font-family: inherit;
+    }
+    .mini-seg button.active {
+      background: #2f2f38;
+      color: #ffffff;
+      font-weight: 600;
+    }
+    .toggle {
+      appearance: none;
+      width: 36px;
+      height: 20px;
+      border-radius: 999px;
+      background: #27272a;
+      border: 1px solid rgba(255, 255, 255, 0.15);
+      position: relative;
+      cursor: pointer;
+      transition: background 0.16s ease;
+    }
+    .toggle::after {
+      content: "";
+      position: absolute;
+      top: 2px;
+      left: 2px;
+      width: 14px;
+      height: 14px;
+      border-radius: 50%;
+      background: #a1a1aa;
+      transition: transform 0.16s var(--spring), background 0.16s ease;
+    }
+    .toggle:checked {
+      background: #3f3f46;
+      border-color: rgba(255, 255, 255, 0.38);
+    }
+    .toggle:checked::after {
+      transform: translateX(16px);
+      background: #ffffff;
+    }
+    .footer-btns {
+      margin-top: auto;
+      padding-top: 8px;
+      border-top: 1px solid rgba(255, 255, 255, 0.08);
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 8px;
+    }
+    .toast {
+      position: fixed;
+      left: 50%;
+      bottom: 14px;
+      transform: translateX(-50%);
+      background: #09090b;
+      border: 1px solid rgba(255, 255, 255, 0.22);
+      color: #ffffff;
+      font-size: 11.5px;
+      padding: 5px 12px;
+      border-radius: 999px;
+      pointer-events: none;
+      white-space: nowrap;
+    }
+    .hidden { display: none !important; }
+  </style>
+</head>
+<body>
+  <div class="card">
+    <div class="header">
+      <span class="header-title">DeskBox 圆盘设置</span>
+      <button id="btnClose" class="close-btn" title="关闭设置 (Esc)">×</button>
+    </div>
+
+    <div class="body">
+      <div class="quick-group">
+        <button id="btnScanDesktop" class="mini-btn">一键导入桌面快捷方式</button>
+        <button id="btnPickFiles" class="mini-btn">手动添加软件 / 文件</button>
+      </div>
+
+      <div class="slider-row">
+        <div class="slider-head">
+          <span>圆盘透明度</span>
+          <span id="opacityValue" class="slider-val">62%</span>
+        </div>
+        <input type="range" id="optDiscOpacity" class="dark-range" min="20" max="95" step="1" value="62" />
+      </div>
+
+      <label class="row">
+        <span>波浪粒子流光</span>
+        <input type="checkbox" id="optParticleTrail" class="toggle" />
+      </label>
+
+      <div class="row" style="cursor:default">
+        <span>流光配色</span>
+        <div class="mini-seg" id="fxColorSeg">
+          <button data-fx-color="ice-blue" class="active">冰蓝</button>
+          <button data-fx-color="silver">银白</button>
+        </div>
+      </div>
+
+      <label class="row">
+        <span>窗口始终置顶</span>
+        <input type="checkbox" id="optAlwaysOnTop" class="toggle" />
+      </label>
+
+      <label class="row">
+        <span>启动软件后自动收起</span>
+        <input type="checkbox" id="optAutoCollapseLaunch" class="toggle" />
+      </label>
+
+      <label class="row">
+        <span>点击外部自动收起</span>
+        <input type="checkbox" id="optAutoCollapseBlur" class="toggle" />
+      </label>
+
+      <label class="row">
+        <span>开机自动启动</span>
+        <input type="checkbox" id="optLaunchAtStartup" class="toggle" />
+      </label>
+
+      <div class="footer-btns">
+        <button id="btnResetPos" class="mini-btn">重置位置</button>
+        <button id="btnQuit" class="mini-btn danger">退出软件</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="toast" class="toast hidden"></div>
+
+  <script>
+    const api = window.deskboxAPI;
+    const elToast = document.getElementById('toast');
+    const elOpacity = document.getElementById('optDiscOpacity');
+    const elOpacityVal = document.getElementById('opacityValue');
+    let toastTimer = null;
+
+    function showToast(msg) {
+      elToast.textContent = msg;
+      elToast.classList.remove('hidden');
+      clearTimeout(toastTimer);
+      toastTimer = setTimeout(() => elToast.classList.add('hidden'), 1800);
+    }
+
+    function applyState(state) {
+      const s = (state && state.settings) || {};
+      const pct = Math.round((typeof s.discOpacity === 'number' ? s.discOpacity : 0.62) * 100);
+      elOpacity.value = String(pct);
+      elOpacityVal.textContent = `${pct}%`;
+
+      document.getElementById('optParticleTrail').checked = s.particleTrail !== false;
+      const fxColor = s.fxColor || 'ice-blue';
+      document.querySelectorAll('#fxColorSeg button').forEach((btn) => {
+        btn.classList.toggle('active', btn.dataset.fxColor === fxColor);
+      });
+      document.getElementById('optAlwaysOnTop').checked = Boolean(s.alwaysOnTop);
+      document.getElementById('optAutoCollapseLaunch').checked = Boolean(s.autoCollapseOnLaunch);
+      document.getElementById('optAutoCollapseBlur').checked = Boolean(s.autoCollapseOnBlur);
+      document.getElementById('optLaunchAtStartup').checked = Boolean(s.launchAtStartup);
+    }
+
+    document.getElementById('btnClose').addEventListener('click', () => api.closeSettings());
+    document.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape') api.closeSettings();
+    });
+
+    elOpacity.addEventListener('input', (e) => {
+      const pct = Number(e.target.value);
+      elOpacityVal.textContent = `${pct}%`;
+      api.updateSettings({ discOpacity: Math.round(pct) / 100 });
+    });
+
+    document.getElementById('optParticleTrail').addEventListener('change', (e) => {
+      api.updateSettings({ particleTrail: e.target.checked });
+    });
+
+    document.querySelectorAll('#fxColorSeg button').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        api.updateSettings({ fxColor: btn.dataset.fxColor });
+      });
+    });
+
+    document.getElementById('optAlwaysOnTop').addEventListener('change', (e) => {
+      api.updateSettings({ alwaysOnTop: e.target.checked });
+    });
+    document.getElementById('optAutoCollapseLaunch').addEventListener('change', (e) => {
+      api.updateSettings({ autoCollapseOnLaunch: e.target.checked });
+    });
+    document.getElementById('optAutoCollapseBlur').addEventListener('change', (e) => {
+      api.updateSettings({ autoCollapseOnBlur: e.target.checked });
+    });
+    document.getElementById('optLaunchAtStartup').addEventListener('change', (e) => {
+      api.updateSettings({ launchAtStartup: e.target.checked });
+    });
+
+    document.getElementById('btnScanDesktop').addEventListener('click', async () => {
+      const res = await api.scanDesktop('frequent');
+      if (res && res.addedCount > 0) showToast(`已导入 ${res.addedCount} 个桌面图标`);
+      else showToast('未发现新的桌面快捷方式');
+    });
+
+    document.getElementById('btnPickFiles').addEventListener('click', async () => {
+      const res = await api.pickFiles('frequent');
+      if (res && res.addedCount > 0) showToast(`已收纳 ${res.addedCount} 个图标`);
+    });
+
+    document.getElementById('btnResetPos').addEventListener('click', async () => {
+      await api.resetPosition();
+      showToast('已重置到桌面右上角');
+    });
+
+    document.getElementById('btnQuit').addEventListener('click', () => api.quitApp());
+
+    api.onStateUpdated((state) => applyState(state));
+    api.getState().then(applyState);
+  </script>
+</body>
+</html>

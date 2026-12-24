@@ -19,8 +19,10 @@ const { resolveFileEntry, scanDesktopShortcuts } = require('./shortcutResolver')
 // Window dimensions (includes shadow padding so transparent window doesn't clip glow)
 const COLLAPSED_SIZE = { width: 84, height: 84 };
 const EXPANDED_SIZE = { width: 440, height: 440 };
+const SETTINGS_SIZE = { width: 306, height: 472 };
 
 let mainWindow = null;
+let settingsWindow = null;
 let tray = null;
 let store = null;
 let isExpanded = false;
@@ -186,7 +188,8 @@ function createWindow() {
   mainWindow.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
 
   mainWindow.on('blur', () => {
-    if (isExpanded && !isDragging && store.getState().settings.autoCollapseOnBlur) {
+    const settingsOpen = settingsWindow && !settingsWindow.isDestroyed() && settingsWindow.isVisible();
+    if (isExpanded && !isDragging && !settingsOpen && store.getState().settings.autoCollapseOnBlur) {
       setExpandedState(false);
     }
   });
@@ -201,6 +204,69 @@ function createWindow() {
   if (process.argv.includes('--dev')) {
     mainWindow.webContents.openDevTools({ mode: 'detach' });
   }
+}
+
+function broadcastState(state) {
+  const next = state || store.getState();
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    mainWindow.webContents.send('deskbox:state-updated', next);
+  }
+  if (settingsWindow && !settingsWindow.isDestroyed()) {
+    settingsWindow.webContents.send('deskbox:state-updated', next);
+  }
+}
+
+function openSettingsWindow() {
+  if (settingsWindow && !settingsWindow.isDestroyed()) {
+    settingsWindow.show();
+    settingsWindow.focus();
+    return;
+  }
+
+  // Position cleanly outside the 360° disc (right side if space allows, otherwise left side)
+  const mainBounds = mainWindow && !mainWindow.isDestroyed()
+    ? mainWindow.getBounds()
+    : { x: 200, y: 200, width: EXPANDED_SIZE.width, height: EXPANDED_SIZE.height };
+  const display = screen.getDisplayNearestPoint({
+    x: Math.round(mainBounds.x + mainBounds.width / 2),
+    y: Math.round(mainBounds.y + mainBounds.height / 2)
+  });
+  const wa = display.workArea;
+  const gap = 14;
+  const rightX = mainBounds.x + mainBounds.width + gap;
+  const leftX = mainBounds.x - SETTINGS_SIZE.width - gap;
+  const rawX = (rightX + SETTINGS_SIZE.width <= wa.x + wa.width - 8) ? rightX : leftX;
+  const rawY = mainBounds.y + Math.round((mainBounds.height - SETTINGS_SIZE.height) / 2);
+  const pos = clampToDisplay(rawX, rawY, SETTINGS_SIZE.width, SETTINGS_SIZE.height);
+
+  settingsWindow = new BrowserWindow({
+    x: pos.x,
+    y: pos.y,
+    width: SETTINGS_SIZE.width,
+    height: SETTINGS_SIZE.height,
+    frame: false,
+    transparent: true,
+    resizable: false,
+    maximizable: false,
+    minimizable: false,
+    fullscreenable: false,
+    skipTaskbar: true,
+    hasShadow: false,
+    thickFrame: false,
+    alwaysOnTop: true,
+    backgroundColor: '#00000000',
+    webPreferences: {
+      preload: path.join(__dirname, 'preload.js'),
+      contextIsolation: true,
+      nodeIntegration: false,
+      spellcheck: false
+    }
+  });
+
+  settingsWindow.loadFile(path.join(__dirname, '../renderer/settings.html'));
+  settingsWindow.on('closed', () => {
+    settingsWindow = null;
+  });
 }
 
 function refreshTrayMenu() {
@@ -376,7 +442,9 @@ function setupIpcHandlers() {
         const entry = await resolveFileEntry(fp, { app, shell, vaultDir });
         if (entry) resolved.push(entry);
       }
-      return store.addItems(resolved, groupId);
+      const added = store.addItems(resolved, groupId);
+      broadcastState(added.state);
+      return added;
     } finally {
       isDragging = false;
     }
@@ -384,7 +452,9 @@ function setupIpcHandlers() {
 
   ipcMain.handle('deskbox:scan-desktop', async (_event, { groupId }) => {
     const entries = await scanDesktopShortcuts({ app, shell, vaultDir: getVaultDir() });
-    return store.addItems(entries, groupId);
+    const added = store.addItems(entries, groupId);
+    broadcastState(added.state);
+    return added;
   });
 
   ipcMain.handle('deskbox:launch-item', async (_event, itemId) => {
@@ -491,10 +561,25 @@ function setupIpcHandlers() {
     if ('launchAtStartup' in patch) applyStartupSetting(patch.launchAtStartup);
     if ('shortcut' in patch) registerGlobalToggleShortcut(patch.shortcut);
     refreshTrayMenu();
+    broadcastState(nextState);
     return nextState;
   });
 
+  ipcMain.handle('deskbox:open-settings', () => {
+    openSettingsWindow();
+    return true;
+  });
+
+  ipcMain.on('deskbox:close-settings', () => {
+    if (settingsWindow && !settingsWindow.isDestroyed()) {
+      settingsWindow.close();
+    }
+  });
+
   ipcMain.on('deskbox:hide-to-tray', () => {
+    if (settingsWindow && !settingsWindow.isDestroyed()) {
+      settingsWindow.close();
+    }
     if (mainWindow && !mainWindow.isDestroyed()) {
       isExpanded = false;
       mainWindow.hide();

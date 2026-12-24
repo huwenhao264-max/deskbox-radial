@@ -47,6 +47,8 @@ contextBridge.exposeInMainWorld('deskboxAPI', {
 
   // Settings
   updateSettings: (patch) => ipcRenderer.invoke('deskbox:update-settings', patch),
+  openSettings: () => ipcRenderer.invoke('deskbox:open-settings'),
+  closeSettings: () => ipcRenderer.send('deskbox:close-settings'),
   hideToTray: () => ipcRenderer.send('deskbox:hide-to-tray'),
   quitApp: () => ipcRenderer.send('deskbox:quit'),
 
