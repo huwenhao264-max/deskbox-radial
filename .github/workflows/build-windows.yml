@@ -41,6 +41,8 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          $tag = "v1.0.0-build-${{ github.run_number }}"
+          $pkg = Get-Content -Raw package.json | ConvertFrom-Json
+          $ver = $pkg.version
+          $tag = "v$ver-build-${{ github.run_number }}"
           $files = Get-ChildItem -Path "dist\*.exe" | ForEach-Object { $_.FullName }
-          gh release create $tag $files --title "DeskBox v1.0.0 (Windows)" --notes "纯黑半透明 360° 桌面悬浮收纳圆盘（含丝绸波浪粒子流光）。包含免安装便携版与标准安装包，下载后直接运行即可。" --latest
+          gh release create $tag $files --title "DeskBox v$ver (Windows)" --notes "修复 Windows 拖拽桌面图标后窗口消失与路径读取问题；支持纯黑半透明 360° 悬浮圆盘与丝绸波浪粒子流光。" --latest

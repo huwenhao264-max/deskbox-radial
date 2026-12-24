@@ -283,12 +283,29 @@ function isFileDrag(event) {
   return types && Array.from(types).includes('Files');
 }
 
+function extractDroppedPaths(fileList) {
+  if (!fileList || !fileList.length) return [];
+  const files = Array.from(fileList);
+  const paths = [];
+  for (const file of files) {
+    const p = typeof api.getPathForFile === 'function' ? api.getPathForFile(file) : (file && file.path);
+    if (p) paths.push(p);
+  }
+  return paths;
+}
+
 async function handleDroppedFiles(fileList) {
-  const paths = api.getPathsFromFiles(fileList);
-  if (!paths.length) return;
+  const paths = extractDroppedPaths(fileList);
+  if (!paths.length) {
+    showToast('未能读取文件路径，请重试或点击 + 手动添加');
+    return;
+  }
   const res = await api.addFiles(paths, 'frequent');
   if (res && res.state) {
     appState = res.state;
+    if (!isExpanded) {
+      await api.setExpanded(true);
+    }
     renderAll();
     if (res.addedCount > 0) {
       showToast(`已收纳 ${res.addedCount} 个图标`);
@@ -298,18 +315,31 @@ async function handleDroppedFiles(fileList) {
   }
 }
 
+// Global document-level guards so dropping anywhere on the transparent window NEVER navigates away
+document.addEventListener('dragover', (e) => {
+  e.preventDefault();
+  if (e.dataTransfer) {
+    e.dataTransfer.dropEffect = 'copy';
+  }
+});
+
+document.addEventListener('drop', async (e) => {
+  e.preventDefault();
+  elOrb.classList.remove('drag-over');
+  externalDragDepth = 0;
+  elDropOverlay.classList.add('hidden');
+  if (e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files.length > 0) {
+    await handleDroppedFiles(e.dataTransfer.files);
+  }
+});
+
 elOrb.addEventListener('dragover', (e) => {
   if (!isFileDrag(e)) return;
   e.preventDefault();
+  if (e.dataTransfer) e.dataTransfer.dropEffect = 'copy';
   elOrb.classList.add('drag-over');
 });
 elOrb.addEventListener('dragleave', () => elOrb.classList.remove('drag-over'));
-elOrb.addEventListener('drop', async (e) => {
-  elOrb.classList.remove('drag-over');
-  if (!isFileDrag(e)) return;
-  e.preventDefault();
-  await handleDroppedFiles(e.dataTransfer.files);
-});
 
 elRadialDisc.addEventListener('dragenter', (e) => {
   if (!isFileDrag(e)) return;
@@ -320,18 +350,12 @@ elRadialDisc.addEventListener('dragenter', (e) => {
 elRadialDisc.addEventListener('dragover', (e) => {
   if (!isFileDrag(e)) return;
   e.preventDefault();
+  if (e.dataTransfer) e.dataTransfer.dropEffect = 'copy';
 });
 elRadialDisc.addEventListener('dragleave', (e) => {
   if (!isFileDrag(e)) return;
   externalDragDepth = Math.max(0, externalDragDepth - 1);
   if (externalDragDepth === 0) elDropOverlay.classList.add('hidden');
-});
-elRadialDisc.addEventListener('drop', async (e) => {
-  if (!isFileDrag(e)) return;
-  e.preventDefault();
-  externalDragDepth = 0;
-  elDropOverlay.classList.add('hidden');
-  await handleDroppedFiles(e.dataTransfer.files);
 });
 
 // ==================== Context Menus ====================

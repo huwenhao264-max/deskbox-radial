@@ -9,9 +9,19 @@ contextBridge.exposeInMainWorld('deskboxAPI', {
   resetPosition: () => ipcRenderer.invoke('deskbox:reset-position'),
 
   // File & App operations
-  getPathsFromFiles: (fileList) => {
+  getPathForFile: (file) => {
+    try {
+      return webUtils.getPathForFile(file) || (file && file.path) || '';
+    } catch {
+      return (file && file.path) || '';
+    }
+  },
+  getPathsFromFiles: (fileArray) => {
     const paths = [];
-    for (const file of fileList) {
+    if (!fileArray) return paths;
+    const len = typeof fileArray.length === 'number' ? fileArray.length : 0;
+    for (let i = 0; i < len; i += 1) {
+      const file = fileArray[i];
       try {
         const p = webUtils.getPathForFile(file);
         if (p) paths.push(p);

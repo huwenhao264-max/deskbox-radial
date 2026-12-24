@@ -177,6 +177,12 @@ function createWindow() {
 
   mainWindow.loadFile(path.join(__dirname, '../renderer/index.html'));
 
+  // Prevent Chromium from ever navigating away when a file is dropped on the transparent window
+  mainWindow.webContents.on('will-navigate', (event) => {
+    event.preventDefault();
+  });
+  mainWindow.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+
   mainWindow.on('blur', () => {
     if (isExpanded && !isDragging && store.getState().settings.autoCollapseOnBlur) {
       setExpandedState(false);
