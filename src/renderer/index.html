@@ -42,29 +42,22 @@
       </div>
     </div>
 
-    <!-- Center DeskBox Hub (Always at exact 360° center) -->
-    <button id="centerHub" class="center-hub" title="点击收起 · 右键打开菜单">
-      <svg viewBox="0 0 24 24" width="24" height="24" fill="none" aria-hidden="true">
+    <!-- Center DeskBox Hub (Single-click: collapse / open settings; Double-click: morph between 2x2 and Settings gear) -->
+    <button id="centerHub" class="center-hub" title="单击收起 · 双击切换为设置按钮 · 右键菜单">
+      <svg class="hub-icon hub-icon-grid" viewBox="0 0 24 24" width="24" height="24" fill="none" aria-hidden="true">
         <rect x="3.5" y="3.5" width="7.2" height="7.2" rx="2.1" fill="#FFFFFF" opacity="0.96"/>
         <rect x="13.3" y="3.5" width="7.2" height="7.2" rx="2.1" fill="#D4D4D8" opacity="0.72"/>
         <rect x="3.5" y="13.3" width="7.2" height="7.2" rx="2.1" fill="#D4D4D8" opacity="0.72"/>
         <rect x="13.3" y="13.3" width="7.2" height="7.2" rx="2.1" fill="#FFFFFF" opacity="0.96"/>
       </svg>
+      <svg class="hub-icon hub-icon-gear" viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="#FFFFFF" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <circle cx="12" cy="12" r="3.2"/>
+        <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/>
+      </svg>
     </button>
 
     <!-- Hover App Name Pill -->
     <div id="hoverLabel" class="hover-label hidden"></div>
-
-    <!-- Subtle Bottom Utility Controls (Add / Page / Settings) -->
-    <div class="disc-controls">
-      <button id="btnAdd" class="ctrl-dot" title="添加软件">+</button>
-      <div id="pager" class="pager hidden">
-        <button id="btnPrevPage" class="pager-btn" title="上一页">‹</button>
-        <span id="pageText">1/1</span>
-        <button id="btnNextPage" class="pager-btn" title="下一页">›</button>
-      </div>
-      <button id="btnSettings" class="ctrl-dot" title="设置与桌面导入">⚙</button>
-    </div>
 
     <!-- External Drag & Drop Circular Halo -->
     <div id="dropOverlay" class="drop-overlay hidden">

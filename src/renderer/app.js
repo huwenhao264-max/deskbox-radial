@@ -25,6 +25,8 @@ let editingItemId = null;
 let edgeHideTimer = null;
 let isOrbHovered = false;
 let isOrbDragging = false;
+let isCenterSettingsMode = false;
+let centerClickTimer = null;
 
 // DOM refs
 const elOrb = document.getElementById('orb');
@@ -37,8 +39,6 @@ const elDropOverlay = document.getElementById('dropOverlay');
 const elRenameSheet = document.getElementById('renameSheet');
 const elRenameInput = document.getElementById('renameInput');
 const elContextMenu = document.getElementById('contextMenu');
-const elPager = document.getElementById('pager');
-const elPageText = document.getElementById('pageText');
 const elToast = document.getElementById('toast');
 const elFxCanvas = document.getElementById('fxCanvas');
 
@@ -47,6 +47,14 @@ function showToast(msg) {
   elToast.classList.remove('hidden');
   clearTimeout(toastTimer);
   toastTimer = setTimeout(() => elToast.classList.add('hidden'), 2000);
+}
+
+function setCenterSettingsMode(enabled) {
+  isCenterSettingsMode = Boolean(enabled);
+  elCenterHub.classList.toggle('settings-mode', isCenterSettingsMode);
+  elCenterHub.title = isCenterSettingsMode
+    ? '单击打开设置 · 双击切回主图标'
+    : '单击收起 · 双击切换为设置按钮 · 右键菜单';
 }
 
 function clearEdgeHideTimer() {
@@ -88,6 +96,7 @@ function setExpandedUI(expanded) {
   elHoverLabel.classList.add('hidden');
   if (!isExpanded) {
     elRenameSheet.classList.add('hidden');
+    setCenterSettingsMode(false);
     scheduleEdgeHide(1800);
   } else {
     undockOrb();
@@ -167,13 +176,6 @@ function renderOrbit() {
   const totalPages = Math.max(1, Math.ceil(items.length / PAGE_SIZE));
   if (currentPage >= totalPages) currentPage = totalPages - 1;
   if (currentPage < 0) currentPage = 0;
-
-  if (totalPages > 1) {
-    elPager.classList.remove('hidden');
-    elPageText.textContent = `${currentPage + 1}/${totalPages}`;
-  } else {
-    elPager.classList.add('hidden');
-  }
 
   elOrbitLayer.innerHTML = '';
 
@@ -477,7 +479,24 @@ async function handleScanDesktop() {
 
 elCenterHub.addEventListener('click', (e) => {
   e.stopPropagation();
-  api.setExpanded(false);
+  if (centerClickTimer) {
+    clearTimeout(centerClickTimer);
+    centerClickTimer = null;
+    // Double-click: morph between 2x2 hub icon and Settings gear icon
+    setCenterSettingsMode(!isCenterSettingsMode);
+    if (isCenterSettingsMode) {
+      showToast('已切换为设置按钮，单击打开设置');
+    }
+    return;
+  }
+  centerClickTimer = setTimeout(() => {
+    centerClickTimer = null;
+    if (isCenterSettingsMode) {
+      api.openSettings();
+    } else {
+      api.setExpanded(false);
+    }
+  }, 220);
 });
 elCenterHub.addEventListener('contextmenu', (e) => {
   e.preventDefault();
@@ -485,10 +504,6 @@ elCenterHub.addEventListener('contextmenu', (e) => {
   openCenterContextMenu(e.clientX, e.clientY);
 });
 
-document.getElementById('btnAdd').addEventListener('click', (e) => {
-  e.stopPropagation();
-  handlePickFiles();
-});
 document.getElementById('btnEmptyAdd').addEventListener('click', (e) => {
   e.stopPropagation();
   handlePickFiles();
@@ -497,26 +512,15 @@ document.getElementById('btnEmptyScan').addEventListener('click', (e) => {
   e.stopPropagation();
   handleScanDesktop();
 });
-document.getElementById('btnSettings').addEventListener('click', (e) => {
-  e.stopPropagation();
-  api.openSettings();
-});
 
-// Paging (buttons & mouse wheel)
+// Mouse wheel paging for 18+ icons
 function changePage(delta) {
   const totalPages = Math.max(1, Math.ceil((appState.items || []).length / PAGE_SIZE));
   if (totalPages <= 1) return;
   currentPage = (currentPage + delta + totalPages) % totalPages;
   renderOrbit();
+  showToast(`第 ${currentPage + 1} / ${totalPages} 页`);
 }
-document.getElementById('btnPrevPage').addEventListener('click', (e) => {
-  e.stopPropagation();
-  changePage(-1);
-});
-document.getElementById('btnNextPage').addEventListener('click', (e) => {
-  e.stopPropagation();
-  changePage(1);
-});
 elRadialDisc.addEventListener('wheel', (e) => {
   if (Math.abs(e.deltaY) > 10) {
     changePage(e.deltaY > 0 ? 1 : -1);

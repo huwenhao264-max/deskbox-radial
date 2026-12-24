@@ -194,6 +194,39 @@ body[data-expanded="true"] .fx-canvas {
   transform: scale(0.93);
 }
 
+.center-hub.settings-mode {
+  border-color: rgba(255, 255, 255, 0.42);
+  box-shadow:
+    0 8px 24px rgba(0, 0, 0, 0.88),
+    0 0 0 6px rgba(255, 255, 255, 0.06),
+    inset 0 1px 1px rgba(255, 255, 255, 0.28);
+}
+
+.hub-icon {
+  position: absolute;
+  transition: transform 0.28s var(--spring), opacity 0.2s ease;
+}
+
+.hub-icon-grid {
+  opacity: 1;
+  transform: scale(1) rotate(0deg);
+}
+
+.hub-icon-gear {
+  opacity: 0;
+  transform: scale(0.5) rotate(-90deg);
+}
+
+.center-hub.settings-mode .hub-icon-grid {
+  opacity: 0;
+  transform: scale(0.5) rotate(90deg);
+}
+
+.center-hub.settings-mode .hub-icon-gear {
+  opacity: 1;
+  transform: scale(1) rotate(0deg);
+}
+
 /* Hover App Name Pill */
 .hover-label {
   position: absolute;
@@ -332,60 +365,6 @@ body[data-expanded="true"] .orbit-node.ready {
   display: flex;
   gap: 8px;
   pointer-events: auto;
-}
-
-/* Subtle Bottom Rim Utility Bar */
-.disc-controls {
-  position: absolute;
-  bottom: 14px;
-  left: 50%;
-  transform: translateX(-50%);
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  z-index: 14;
-}
-
-.ctrl-dot {
-  width: 24px;
-  height: 24px;
-  border-radius: 50%;
-  border: 1px solid rgba(255, 255, 255, 0.14);
-  background: rgba(18, 18, 22, 0.88);
-  color: rgba(244, 244, 245, 0.7);
-  font-size: 13px;
-  cursor: pointer;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  transition: background 0.15s ease, color 0.15s ease, border-color 0.15s ease;
-}
-
-.ctrl-dot:hover {
-  background: #27272f;
-  color: #ffffff;
-  border-color: rgba(255, 255, 255, 0.34);
-}
-
-.pager {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  background: rgba(14, 14, 18, 0.9);
-  border: 1px solid rgba(255, 255, 255, 0.14);
-  border-radius: 999px;
-  padding: 1px 6px;
-  font-size: 11px;
-  color: var(--text-sub);
-}
-
-.pager-btn {
-  border: none;
-  background: transparent;
-  color: var(--text-main);
-  cursor: pointer;
-  font-size: 13px;
-  padding: 0 3px;
 }
 
 /* External Drag & Drop Overlay */
