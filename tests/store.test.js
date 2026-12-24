@@ -79,8 +79,14 @@ test('shortcutResolver cleans Windows extensions and parses .url files', async (
   assert.equal(parsed.url, 'https://github.com');
   assert.equal(parsed.iconFile, 'C:\\icon.ico');
 
-  const entry = await resolveFileEntry(urlFile, {});
+  const vaultDir = path.join(dir, 'vault');
+  const entry = await resolveFileEntry(urlFile, { vaultDir });
   assert.equal(entry.name, 'GitHub');
   assert.equal(entry.targetPath, 'https://github.com');
   assert.equal(entry.ext, '.url');
+  assert.ok(entry.vaultPath && fs.existsSync(entry.vaultPath));
+
+  // Delete original desktop shortcut and verify vault backup remains intact
+  fs.unlinkSync(urlFile);
+  assert.ok(fs.existsSync(entry.vaultPath));
 });

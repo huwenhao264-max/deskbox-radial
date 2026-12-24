@@ -1,3 +1,4 @@
+const fs = require('fs');
 const path = require('path');
 const {
   app,
@@ -338,13 +339,16 @@ function setupIpcHandlers() {
     return state;
   });
 
+  const getVaultDir = () => path.join(app.getPath('userData'), 'shortcuts');
+
   ipcMain.handle('deskbox:add-files', async (_event, { filePaths, groupId }) => {
     if (!Array.isArray(filePaths) || filePaths.length === 0) {
       return { state: store.getState(), addedCount: 0, skippedCount: 0 };
     }
+    const vaultDir = getVaultDir();
     const resolved = [];
     for (const fp of filePaths) {
-      const entry = await resolveFileEntry(fp, { app, shell });
+      const entry = await resolveFileEntry(fp, { app, shell, vaultDir });
       if (entry) resolved.push(entry);
     }
     return store.addItems(resolved, groupId);
@@ -352,7 +356,6 @@ function setupIpcHandlers() {
 
   ipcMain.handle('deskbox:pick-files', async (_event, { groupId }) => {
     if (!mainWindow || mainWindow.isDestroyed()) return { state: store.getState(), addedCount: 0 };
-    const wasAutoCollapse = store.getState().settings.autoCollapseOnBlur;
     // Temporarily prevent blur-collapse while native dialog is open
     isDragging = true;
     try {
@@ -367,22 +370,20 @@ function setupIpcHandlers() {
       if (result.canceled || !result.filePaths.length) {
         return { state: store.getState(), addedCount: 0, skippedCount: 0 };
       }
+      const vaultDir = getVaultDir();
       const resolved = [];
       for (const fp of result.filePaths) {
-        const entry = await resolveFileEntry(fp, { app, shell });
+        const entry = await resolveFileEntry(fp, { app, shell, vaultDir });
         if (entry) resolved.push(entry);
       }
       return store.addItems(resolved, groupId);
     } finally {
       isDragging = false;
-      if (!wasAutoCollapse) {
-        // no-op
-      }
     }
   });
 
   ipcMain.handle('deskbox:scan-desktop', async (_event, { groupId }) => {
-    const entries = await scanDesktopShortcuts({ app, shell });
+    const entries = await scanDesktopShortcuts({ app, shell, vaultDir: getVaultDir() });
     return store.addItems(entries, groupId);
   });
 
@@ -391,17 +392,41 @@ function setupIpcHandlers() {
     const item = state.items.find((i) => i.id === itemId);
     if (!item) return { ok: false, error: '未找到该应用' };
 
-    const errMsg = await shell.openPath(item.path);
-    if (errMsg) {
-      // Fallback to targetPath if .lnk failed
-      if (item.targetPath && item.targetPath !== item.path) {
-        const fallbackErr = await shell.openPath(item.targetPath);
-        if (fallbackErr) {
-          return { ok: false, error: fallbackErr };
+    let launched = false;
+    let lastError = '';
+
+    // 1) Prefer managed vault shortcut copy (preserves args/cwd even after desktop shortcut is deleted)
+    if (item.vaultPath && fs.existsSync(item.vaultPath)) {
+      const err = await shell.openPath(item.vaultPath);
+      if (!err) launched = true;
+      else lastError = err;
+    }
+
+    // 2) Try original path
+    if (!launched && item.path && fs.existsSync(item.path)) {
+      const err = await shell.openPath(item.path);
+      if (!err) launched = true;
+      else lastError = err;
+    }
+
+    // 3) Fallback to targetPath (supports both local executables and URI protocols like steam:// / https://)
+    if (!launched && item.targetPath) {
+      if (/^[a-zA-Z][a-zA-Z0-9+.-]*:\/\//.test(item.targetPath)) {
+        try {
+          await shell.openExternal(item.targetPath);
+          launched = true;
+        } catch (err) {
+          lastError = err.message;
         }
       } else {
-        return { ok: false, error: errMsg };
+        const err = await shell.openPath(item.targetPath);
+        if (!err) launched = true;
+        else lastError = err;
       }
+    }
+
+    if (!launched) {
+      return { ok: false, error: lastError || '目标文件不存在' };
     }
 
     const updatedState = store.recordLaunch(itemId);
@@ -414,7 +439,13 @@ function setupIpcHandlers() {
   ipcMain.handle('deskbox:show-in-folder', (_event, itemId) => {
     const item = store.getState().items.find((i) => i.id === itemId);
     if (!item) return false;
-    shell.showItemInFolder(item.path);
+    if (item.path && fs.existsSync(item.path)) {
+      shell.showItemInFolder(item.path);
+    } else if (item.targetPath && fs.existsSync(item.targetPath)) {
+      shell.showItemInFolder(item.targetPath);
+    } else if (item.vaultPath && fs.existsSync(item.vaultPath)) {
+      shell.showItemInFolder(item.vaultPath);
+    }
     return true;
   });
 
@@ -423,6 +454,18 @@ function setupIpcHandlers() {
   });
 
   ipcMain.handle('deskbox:remove-item', (_event, itemId) => {
+    const item = store.getState().items.find((i) => i.id === itemId);
+    if (item && item.vaultPath) {
+      const vaultDir = path.resolve(getVaultDir());
+      const resolvedVaultFile = path.resolve(item.vaultPath);
+      if (resolvedVaultFile.startsWith(vaultDir) && fs.existsSync(resolvedVaultFile)) {
+        try {
+          fs.unlinkSync(resolvedVaultFile);
+        } catch {
+          // ignore cleanup failure
+        }
+      }
+    }
     return store.removeItem(itemId);
   });
 

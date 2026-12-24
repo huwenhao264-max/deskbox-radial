@@ -179,6 +179,7 @@ class DeskBoxStore {
         id: createId('app'),
         name: String(entry.name || path.basename(entry.path)).trim() || '未命名应用',
         path: entry.path,
+        vaultPath: entry.vaultPath || null,
         targetPath: entry.targetPath || entry.path,
         ext: entry.ext || path.extname(entry.path).toLowerCase(),
         isDirectory: Boolean(entry.isDirectory),
