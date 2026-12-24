@@ -283,6 +283,7 @@
       <div class="quick-group">
         <button id="btnScanDesktop" class="mini-btn">一键导入桌面快捷方式</button>
         <button id="btnPickFiles" class="mini-btn">手动添加软件 / 文件</button>
+        <button id="btnSystemEntries" class="mini-btn">添加系统入口（此电脑 / 回收站等）</button>
       </div>
 
       <div class="slider-row">
@@ -342,6 +343,25 @@
     </div>
   </div>
 
+  <!-- Pure-Black System Entries Picker Modal -->
+  <div id="sysEntriesMask" class="confirm-mask hidden">
+    <div class="confirm-box">
+      <div class="confirm-title">添加 Windows 系统入口</div>
+      <div class="confirm-desc" style="margin-bottom:2px;">勾选要收进 360° 圆盘的系统常用入口：</div>
+      <div id="sysList" style="display:flex;flex-direction:column;gap:8px;">
+        <label class="row"><span data-sys-label="this-pc">此电脑</span><input type="checkbox" value="this-pc" checked /></label>
+        <label class="row"><span data-sys-label="recycle-bin">回收站</span><input type="checkbox" value="recycle-bin" checked /></label>
+        <label class="row"><span data-sys-label="network">网络</span><input type="checkbox" value="network" checked /></label>
+        <label class="row"><span data-sys-label="control-panel">控制面板</span><input type="checkbox" value="control-panel" /></label>
+        <label class="row"><span data-sys-label="settings">系统设置</span><input type="checkbox" value="settings" /></label>
+      </div>
+      <div class="confirm-btns" style="margin-top:4px;">
+        <button id="btnCancelSys" class="mini-btn">取消</button>
+        <button id="btnConfirmSys" class="mini-btn" style="background:#f4f4f5;color:#09090b;font-weight:700;border-color:transparent;">添加到圆盘</button>
+      </div>
+    </div>
+  </div>
+
   <!-- Pure-Black Confirm Clear All Modal -->
   <div id="clearConfirmMask" class="confirm-mask hidden">
     <div class="confirm-box">
@@ -363,8 +383,10 @@
     const elOpacityVal = document.getElementById('opacityValue');
     const elClearMask = document.getElementById('clearConfirmMask');
     const elClearDesc = document.getElementById('clearConfirmDesc');
+    const elSysMask = document.getElementById('sysEntriesMask');
     let toastTimer = null;
     let currentItemCount = 0;
+    let existingPaths = new Set();
 
     function showToast(msg) {
       elToast.textContent = msg;
@@ -374,7 +396,9 @@
     }
 
     function applyState(state) {
-      currentItemCount = Array.isArray(state && state.items) ? state.items.length : 0;
+      const items = Array.isArray(state && state.items) ? state.items : [];
+      currentItemCount = items.length;
+      existingPaths = new Set(items.map((i) => String(i.path || '').toLowerCase()));
       const s = (state && state.settings) || {};
       const pct = Math.round((typeof s.discOpacity === 'number' ? s.discOpacity : 0.62) * 100);
       elOpacity.value = String(pct);
@@ -395,7 +419,9 @@
     document.getElementById('btnClose').addEventListener('click', () => api.closeSettings());
     document.addEventListener('keydown', (e) => {
       if (e.key === 'Escape') {
-        if (!elClearMask.classList.contains('hidden')) {
+        if (!elSysMask.classList.contains('hidden')) {
+          elSysMask.classList.add('hidden');
+        } else if (!elClearMask.classList.contains('hidden')) {
           elClearMask.classList.add('hidden');
         } else {
           api.closeSettings();
@@ -460,6 +486,47 @@
       if (res && res.addedCount > 0) {
         showToast(`已收纳 ${res.addedCount} 个图标`);
         await promptDesktopCleanup(res.desktopCandidates);
+      }
+    });
+
+    const SYS_LABELS = {
+      'this-pc': '此电脑',
+      'recycle-bin': '回收站',
+      network: '网络',
+      'control-panel': '控制面板',
+      settings: '系统设置'
+    };
+
+    document.getElementById('btnSystemEntries').addEventListener('click', () => {
+      document.querySelectorAll('#sysList input[type="checkbox"]').forEach((cb) => {
+        const key = cb.value;
+        const already = existingPaths.has(`sys:${key}`);
+        const span = document.querySelector(`[data-sys-label="${key}"]`);
+        if (span) {
+          span.textContent = already ? `${SYS_LABELS[key]}（已添加）` : SYS_LABELS[key];
+        }
+        cb.disabled = already;
+        if (already) cb.checked = false;
+      });
+      elSysMask.classList.remove('hidden');
+    });
+
+    document.getElementById('btnCancelSys').addEventListener('click', () => {
+      elSysMask.classList.add('hidden');
+    });
+
+    document.getElementById('btnConfirmSys').addEventListener('click', async () => {
+      const keys = Array.from(document.querySelectorAll('#sysList input[type="checkbox"]:checked:not(:disabled)')).map((cb) => cb.value);
+      elSysMask.classList.add('hidden');
+      if (!keys.length) {
+        showToast('未选择新的系统入口');
+        return;
+      }
+      const res = await api.addSystemEntries(keys);
+      if (res && res.addedCount > 0) {
+        showToast(`已添加 ${res.addedCount} 个系统入口`);
+      } else {
+        showToast('所选系统入口已在圆盘中');
       }
     });
 

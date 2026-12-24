@@ -44,6 +44,7 @@ contextBridge.exposeInMainWorld('deskboxAPI', {
   deleteDesktopOriginals: (itemIds) => ipcRenderer.invoke('deskbox:delete-desktop-originals', itemIds),
   startDragOut: (itemId) => ipcRenderer.send('deskbox:start-drag-out', itemId),
   restoreToDesktop: (itemId) => ipcRenderer.invoke('deskbox:restore-to-desktop', itemId),
+  addSystemEntries: (keys) => ipcRenderer.invoke('deskbox:add-system-entries', keys),
 
   // Group operations
   addGroup: (name) => ipcRenderer.invoke('deskbox:add-group', name),

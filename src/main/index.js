@@ -1,5 +1,6 @@
 const fs = require('fs');
 const path = require('path');
+const { spawn } = require('child_process');
 const {
   app,
   BrowserWindow,
@@ -15,11 +16,12 @@ const {
 
 const { DeskBoxStore } = require('./store');
 const { resolveFileEntry, scanDesktopShortcuts } = require('./shortcutResolver');
+const { resolveSystemEntries } = require('./systemEntries');
 
 // Window dimensions (includes shadow padding so transparent window doesn't clip glow)
 const COLLAPSED_SIZE = { width: 84, height: 84 };
 const EXPANDED_SIZE = { width: 440, height: 440 };
-const SETTINGS_SIZE = { width: 306, height: 584 };
+const SETTINGS_SIZE = { width: 306, height: 618 };
 
 let mainWindow = null;
 let settingsWindow = null;
@@ -670,9 +672,19 @@ function setupIpcHandlers() {
     }, 350);
   });
 
+  ipcMain.handle('deskbox:add-system-entries', (_event, keys) => {
+    const entries = resolveSystemEntries(keys);
+    const added = store.addItems(entries, 'frequent');
+    broadcastState(added.state);
+    return added;
+  });
+
   ipcMain.handle('deskbox:restore-to-desktop', (_event, itemId) => {
     const item = store.getState().items.find((i) => i.id === itemId);
     if (!item) return { ok: false, error: '未找到该图标' };
+    if (item.ext === '.sys') {
+      return { ok: false, error: '系统虚拟入口请在 Windows 桌面图标设置中开启' };
+    }
     try {
       const prepared = prepareDragOutFile(item);
       if (!prepared) return { ok: false, error: '无法生成桌面快捷方式' };
@@ -698,8 +710,27 @@ function setupIpcHandlers() {
     let launched = false;
     let lastError = '';
 
+    // 0) Built-in Windows virtual system entries (This PC, Recycle Bin, Network, Control Panel, Settings)
+    if (item.ext === '.sys' && item.targetPath) {
+      try {
+        if (item.targetPath.startsWith('ms-settings:')) {
+          await shell.openExternal(item.targetPath);
+          launched = true;
+        } else if (item.targetPath.startsWith('shell:')) {
+          const child = spawn('explorer.exe', [item.targetPath], {
+            detached: true,
+            stdio: 'ignore'
+          });
+          child.unref();
+          launched = true;
+        }
+      } catch (err) {
+        lastError = err.message;
+      }
+    }
+
     // 1) Prefer managed vault shortcut copy (preserves args/cwd even after desktop shortcut is deleted)
-    if (item.vaultPath && fs.existsSync(item.vaultPath)) {
+    if (!launched && item.vaultPath && fs.existsSync(item.vaultPath)) {
       const err = await shell.openPath(item.vaultPath);
       if (!err) launched = true;
       else lastError = err;

@@ -95,3 +95,13 @@ test('shortcutResolver cleans Windows extensions and parses .url files', async (
   fs.unlinkSync(urlFile);
   assert.ok(fs.existsSync(entry.vaultPath));
 });
+
+test('resolveSystemEntries resolves built-in Windows system entries with SVG icons', () => {
+  const { resolveSystemEntries } = require('../src/main/systemEntries');
+  const entries = resolveSystemEntries(['this-pc', 'recycle-bin', 'unknown']);
+  assert.equal(entries.length, 2);
+  assert.equal(entries[0].name, '此电脑');
+  assert.equal(entries[0].targetPath, 'shell:MyComputerFolder');
+  assert.ok(entries[0].iconDataUrl.startsWith('data:image/svg+xml;base64,'));
+  assert.equal(entries[1].name, '回收站');
+});
