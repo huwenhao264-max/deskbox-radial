@@ -22,6 +22,7 @@ const DEFAULT_SETTINGS = {
   discOpacity: 0.62, // 0.2 ~ 0.95
   particleTrail: true,
   fxColor: 'ice-blue', // 'ice-blue' | 'silver'
+  autoHideEdge: true,
   windowPosition: null // { x, y }
 };
 

@@ -261,6 +261,11 @@
       </div>
 
       <label class="row">
+        <span>不使用时自动贴边隐藏</span>
+        <input type="checkbox" id="optAutoHideEdge" class="toggle" />
+      </label>
+
+      <label class="row">
         <span>窗口始终置顶</span>
         <input type="checkbox" id="optAlwaysOnTop" class="toggle" />
       </label>
@@ -314,6 +319,7 @@
       document.querySelectorAll('#fxColorSeg button').forEach((btn) => {
         btn.classList.toggle('active', btn.dataset.fxColor === fxColor);
       });
+      document.getElementById('optAutoHideEdge').checked = s.autoHideEdge !== false;
       document.getElementById('optAlwaysOnTop').checked = Boolean(s.alwaysOnTop);
       document.getElementById('optAutoCollapseLaunch').checked = Boolean(s.autoCollapseOnLaunch);
       document.getElementById('optAutoCollapseBlur').checked = Boolean(s.autoCollapseOnBlur);
@@ -341,6 +347,9 @@
       });
     });
 
+    document.getElementById('optAutoHideEdge').addEventListener('change', (e) => {
+      api.updateSettings({ autoHideEdge: e.target.checked });
+    });
     document.getElementById('optAlwaysOnTop').addEventListener('change', (e) => {
       api.updateSettings({ alwaysOnTop: e.target.checked });
     });

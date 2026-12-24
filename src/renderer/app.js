@@ -22,6 +22,9 @@ let currentPage = 0;
 let externalDragDepth = 0;
 let toastTimer = null;
 let editingItemId = null;
+let edgeHideTimer = null;
+let isOrbHovered = false;
+let isOrbDragging = false;
 
 // DOM refs
 const elOrb = document.getElementById('orb');
@@ -31,7 +34,6 @@ const elCenterHub = document.getElementById('centerHub');
 const elHoverLabel = document.getElementById('hoverLabel');
 const elEmptyHint = document.getElementById('emptyHint');
 const elDropOverlay = document.getElementById('dropOverlay');
-const elSettingsSheet = document.getElementById('settingsSheet');
 const elRenameSheet = document.getElementById('renameSheet');
 const elRenameInput = document.getElementById('renameInput');
 const elContextMenu = document.getElementById('contextMenu');
@@ -47,6 +49,37 @@ function showToast(msg) {
   toastTimer = setTimeout(() => elToast.classList.add('hidden'), 2000);
 }
 
+function clearEdgeHideTimer() {
+  if (edgeHideTimer) {
+    clearTimeout(edgeHideTimer);
+    edgeHideTimer = null;
+  }
+}
+
+function undockOrb() {
+  clearEdgeHideTimer();
+  elOrb.classList.remove('docked-left', 'docked-right');
+}
+
+function scheduleEdgeHide(delayMs = 1800) {
+  clearEdgeHideTimer();
+  if (isExpanded || isOrbHovered || isOrbDragging) return;
+  if (appState.settings.autoHideEdge === false) {
+    undockOrb();
+    return;
+  }
+  edgeHideTimer = setTimeout(async () => {
+    edgeHideTimer = null;
+    if (isExpanded || isOrbHovered || isOrbDragging) return;
+    if (appState.settings.autoHideEdge === false) return;
+    const res = await api.snapToEdge();
+    if (isExpanded || isOrbHovered || isOrbDragging) return;
+    const side = res && res.side === 'left' ? 'left' : 'right';
+    elOrb.classList.remove('docked-left', 'docked-right');
+    elOrb.classList.add(side === 'left' ? 'docked-left' : 'docked-right');
+  }, delayMs);
+}
+
 function setExpandedUI(expanded) {
   isExpanded = Boolean(expanded);
   document.body.dataset.expanded = isExpanded ? 'true' : 'false';
@@ -55,7 +88,9 @@ function setExpandedUI(expanded) {
   elHoverLabel.classList.add('hidden');
   if (!isExpanded) {
     elRenameSheet.classList.add('hidden');
+    scheduleEdgeHide(1800);
   } else {
+    undockOrb();
     renderOrbit();
   }
   updateParticleFX();
@@ -70,6 +105,11 @@ function applyDiscOpacity(value) {
 function syncSettingsUI() {
   const s = appState.settings || {};
   applyDiscOpacity(typeof s.discOpacity === 'number' ? s.discOpacity : 0.62);
+  if (s.autoHideEdge === false) {
+    undockOrb();
+  } else if (!isExpanded) {
+    scheduleEdgeHide(1800);
+  }
   updateParticleFX();
 }
 
@@ -513,6 +553,26 @@ document.addEventListener('keydown', (e) => {
     } else if (isExpanded) {
       api.setExpanded(false);
     }
+  }
+});
+
+// Orb hover wake / idle edge-hide triggers
+elOrb.addEventListener('mouseenter', () => {
+  isOrbHovered = true;
+  undockOrb();
+});
+elOrb.addEventListener('mouseleave', () => {
+  isOrbHovered = false;
+  scheduleEdgeHide(1800);
+});
+elOrb.addEventListener('pointerdown', () => {
+  isOrbDragging = true;
+  undockOrb();
+});
+window.addEventListener('pointerup', () => {
+  if (isOrbDragging) {
+    isOrbDragging = false;
+    scheduleEdgeHide(1800);
   }
 });
 

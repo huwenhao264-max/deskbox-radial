@@ -7,6 +7,7 @@ contextBridge.exposeInMainWorld('deskboxAPI', {
   moveWindow: (dx, dy) => ipcRenderer.send('deskbox:move-window', { dx, dy }),
   endDrag: () => ipcRenderer.send('deskbox:end-drag'),
   resetPosition: () => ipcRenderer.invoke('deskbox:reset-position'),
+  snapToEdge: () => ipcRenderer.invoke('deskbox:snap-to-edge'),
 
   // File & App operations
   getPathForFile: (file) => {

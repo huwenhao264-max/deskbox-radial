@@ -19,7 +19,7 @@ const { resolveFileEntry, scanDesktopShortcuts } = require('./shortcutResolver')
 // Window dimensions (includes shadow padding so transparent window doesn't clip glow)
 const COLLAPSED_SIZE = { width: 84, height: 84 };
 const EXPANDED_SIZE = { width: 440, height: 440 };
-const SETTINGS_SIZE = { width: 306, height: 472 };
+const SETTINGS_SIZE = { width: 306, height: 506 };
 
 let mainWindow = null;
 let settingsWindow = null;
@@ -403,6 +403,29 @@ function setupIpcHandlers() {
       }
     }
     return state;
+  });
+
+  ipcMain.handle('deskbox:snap-to-edge', () => {
+    if (!mainWindow || mainWindow.isDestroyed() || isExpanded) {
+      return { side: 'right' };
+    }
+    const [curX, curY] = mainWindow.getPosition();
+    const centerX = curX + Math.round(COLLAPSED_SIZE.width / 2);
+    const centerY = curY + Math.round(COLLAPSED_SIZE.height / 2);
+    const display = screen.getDisplayNearestPoint({ x: centerX, y: centerY });
+    const wa = display.workArea;
+
+    const distLeft = Math.abs(centerX - wa.x);
+    const distRight = Math.abs((wa.x + wa.width) - centerX);
+    const side = distLeft < distRight ? 'left' : 'right';
+
+    const targetX = side === 'left' ? wa.x : (wa.x + wa.width - COLLAPSED_SIZE.width);
+    const targetY = Math.max(wa.y + 8, Math.min(curY, wa.y + wa.height - COLLAPSED_SIZE.height - 8));
+
+    mainWindow.setPosition(Math.round(targetX), Math.round(targetY));
+    anchorPosition = { x: Math.round(targetX), y: Math.round(targetY) };
+    store.updateSettings({ windowPosition: anchorPosition });
+    return { side };
   });
 
   const getVaultDir = () => path.join(app.getPath('userData'), 'shortcuts');
