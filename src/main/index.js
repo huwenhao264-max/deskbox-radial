@@ -165,6 +165,7 @@ function createWindow() {
     fullscreenable: false,
     skipTaskbar: true,
     hasShadow: false,
+    thickFrame: false,
     alwaysOnTop: Boolean(settings.alwaysOnTop),
     backgroundColor: '#00000000',
     webPreferences: {
