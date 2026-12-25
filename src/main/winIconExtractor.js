@@ -193,8 +193,119 @@ async function extractWindowsIconsBatch(specs, tempDir) {
   return map;
 }
 
+const PS_UWP_SCRIPT = `
+param([string]$InputJson)
+$ErrorActionPreference = 'SilentlyContinue'
+$raw = [System.IO.File]::ReadAllText($InputJson, [System.Text.Encoding]::UTF8)
+$names = $raw | ConvertFrom-Json
+if ($names -is [string]) { $names = @($names) }
+$result = @{}
+$startApps = @(Get-StartApps)
+$pkgs = @(Get-AppxPackage)
+
+foreach ($name in $names) {
+  if ([string]::IsNullOrWhiteSpace($name)) { continue }
+  $match = $startApps | Where-Object { $_.Name -eq $name } | Select-Object -First 1
+  if (-not $match) {
+    $match = $startApps | Where-Object { $_.Name -like "$name*" -or $_.Name -like "*$name*" } | Select-Object -First 1
+  }
+  if (-not $match -or -not $match.AppID -or -not ($match.AppID -like '*!*')) { continue }
+  $pfn = $match.AppID.Split('!')[0]
+  $pkg = $pkgs | Where-Object { $_.PackageFamilyName -eq $pfn } | Select-Object -First 1
+  if (-not $pkg -or -not $pkg.InstallLocation) { continue }
+
+  $manifestPath = Join-Path $pkg.InstallLocation 'AppxManifest.xml'
+  if (-not (Test-Path $manifestPath)) { continue }
+  [xml]$xml = Get-Content -LiteralPath $manifestPath -Raw
+  $appNode = $xml.Package.Applications.Application | Select-Object -First 1
+  $ve = $appNode.VisualElements
+  $logoRel = $null
+  if ($ve) {
+    if ($ve.Square44x44Logo) { $logoRel = $ve.Square44x44Logo }
+    elseif ($ve.Square150x150Logo) { $logoRel = $ve.Square150x150Logo }
+  }
+  if (-not $logoRel -and $xml.Package.Properties.Logo) {
+    $logoRel = $xml.Package.Properties.Logo
+  }
+  if (-not $logoRel) { continue }
+
+  $fullBase = Join-Path $pkg.InstallLocation $logoRel
+  $dir = Split-Path $fullBase -Parent
+  $stem = [System.IO.Path]::GetFileNameWithoutExtension($fullBase)
+  $chosen = $null
+  if (Test-Path $fullBase) {
+    $chosen = $fullBase
+  } elseif (Test-Path $dir) {
+    $candidates = Get-ChildItem -LiteralPath $dir -Filter "$stem*.png" -File |
+      Where-Object { $_.Name -notlike '*contrast*' } |
+      Sort-Object Length -Descending
+    if ($candidates) { $chosen = $candidates[0].FullName }
+  }
+  if ($chosen -and (Test-Path $chosen)) {
+    $bytes = [System.IO.File]::ReadAllBytes($chosen)
+    $result[$name] = "data:image/png;base64," + [Convert]::ToBase64String($bytes)
+  }
+}
+$result | ConvertTo-Json -Compress
+`;
+
+/**
+ * Batch-resolve official high-res PNG logos for Microsoft Store / UWP apps by display name.
+ * Returns Map<appName, dataUrl>.
+ */
+async function extractUwpAppIconsBatch(appNames, tempDir) {
+  const map = new Map();
+  if (process.platform !== 'win32' || !Array.isArray(appNames) || appNames.length === 0) {
+    return map;
+  }
+  const unique = Array.from(new Set(appNames.filter((n) => typeof n === 'string' && n.trim())));
+  if (unique.length === 0) return map;
+
+  const workDir = tempDir || require('os').tmpdir();
+  const stamp = `${Date.now()}_${Math.random().toString(16).slice(2, 8)}`;
+  const scriptFile = path.join(workDir, `deskbox_uwp_${stamp}.ps1`);
+  const inputFile = path.join(workDir, `deskbox_uwp_names_${stamp}.json`);
+
+  try {
+    if (!fs.existsSync(workDir)) fs.mkdirSync(workDir, { recursive: true });
+    fs.writeFileSync(scriptFile, '\uFEFF' + PS_UWP_SCRIPT, 'utf8');
+    fs.writeFileSync(inputFile, JSON.stringify(unique), 'utf8');
+
+    const stdout = await new Promise((resolve) => {
+      execFile(
+        'powershell.exe',
+        ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-WindowStyle', 'Hidden', '-File', scriptFile, '-InputJson', inputFile],
+        { windowsHide: true, timeout: 15000, maxBuffer: 20 * 1024 * 1024 },
+        (err, out) => {
+          if (err) return resolve('');
+          resolve(String(out || '').trim());
+        }
+      );
+    });
+
+    if (stdout) {
+      const parsed = JSON.parse(stdout);
+      if (parsed && typeof parsed === 'object') {
+        for (const [k, v] of Object.entries(parsed)) {
+          if (typeof v === 'string' && v.startsWith('data:image/png;base64,')) {
+            map.set(k, v);
+          }
+        }
+      }
+    }
+  } catch (err) {
+    console.warn('[DeskBox] UWP icon extraction failed:', err.message);
+  } finally {
+    try { if (fs.existsSync(scriptFile)) fs.unlinkSync(scriptFile); } catch {}
+    try { if (fs.existsSync(inputFile)) fs.unlinkSync(inputFile); } catch {}
+  }
+
+  return map;
+}
+
 module.exports = {
   expandWindowsEnv,
   makeSpecKey,
-  extractWindowsIconsBatch
+  extractWindowsIconsBatch,
+  extractUwpAppIconsBatch
 };

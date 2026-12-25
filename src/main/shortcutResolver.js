@@ -1,7 +1,7 @@
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
-const { expandWindowsEnv, makeSpecKey, extractWindowsIconsBatch } = require('./winIconExtractor');
+const { expandWindowsEnv, makeSpecKey, extractWindowsIconsBatch, extractUwpAppIconsBatch } = require('./winIconExtractor');
 
 /**
  * Copy a .lnk or .url shortcut into DeskBox's managed vault directory
@@ -115,6 +115,31 @@ function collectIconCandidates(filePath, { shell } = {}) {
     specs.push({ path: filePath, index: 0 });
   }
 
+  const imageres = process.platform === 'win32'
+    ? path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'imageres.dll')
+    : null;
+
+  const isDriveOrShare = (p) => {
+    if (!p || typeof p !== 'string') return false;
+    return /^[a-zA-Z]:\\?$/.test(p.trim()) || /^\\\\[^\\]+\\[^\\]+/.test(p.trim());
+  };
+
+  if (specs.length === 0 && imageres && fs.existsSync(imageres)) {
+    if (isDriveOrShare(targetPath)) {
+      // Network share (31) or local drive (30)
+      const isUnc = /^\\\\/.test(targetPath.trim());
+      specs.push({ path: imageres, index: isUnc ? 31 : 30 });
+    } else if (targetPath && fs.existsSync(targetPath)) {
+      try {
+        if (fs.statSync(targetPath).isDirectory()) {
+          specs.push({ path: imageres, index: 3 }); // Standard Windows yellow folder
+        }
+      } catch {
+        // ignore
+      }
+    }
+  }
+
   return { targetPath, specs };
 }
 
@@ -164,7 +189,15 @@ async function resolveFileEntry(filePath, { app, shell, vaultDir, iconCache } = 
     }
   }
 
-  // 2) Fallback to Electron app.getFileIcon on targetPath (for folders, documents, or non-PE targets)
+  // 2) If PE extraction found nothing (e.g., Microsoft Store UWP app like ChatGPT / HP), resolve official UWP PNG logo
+  if (!iconDataUrl && !isDirectory && process.platform === 'win32') {
+    const uwpMap = await extractUwpAppIconsBatch([name], app ? app.getPath('temp') : null);
+    if (uwpMap.has(name)) {
+      iconDataUrl = uwpMap.get(name);
+    }
+  }
+
+  // 3) Fallback to Electron app.getFileIcon on targetPath (for folders, documents, or non-PE targets)
   if (!iconDataUrl) {
     const fallbackPath = (targetPath && fs.existsSync(targetPath) && !targetPath.toLowerCase().endsWith('.ico'))
       ? targetPath
@@ -292,6 +325,7 @@ async function refreshItemsIcons(items, { app, shell } = {}) {
     ? await extractWindowsIconsBatch(allSpecs, app ? app.getPath('temp') : null)
     : new Map();
 
+  const missingUwpItems = [];
   for (const [itemId, { specs, fallbackPath }] of itemSpecsMap.entries()) {
     let found = null;
     for (const sp of specs) {
@@ -301,10 +335,26 @@ async function refreshItemsIcons(items, { app, shell } = {}) {
         break;
       }
     }
-    if (!found && fallbackPath && !fallbackPath.toLowerCase().endsWith('.ico')) {
-      found = await extractIconDataUrl(app, fallbackPath);
+    if (found) {
+      updated.set(itemId, found);
+    } else {
+      const itemObj = items.find((i) => i.id === itemId);
+      if (itemObj) missingUwpItems.push({ item: itemObj, fallbackPath });
     }
-    if (found) updated.set(itemId, found);
+  }
+
+  // Batch-resolve Microsoft Store / UWP app logos (e.g., ChatGPT, HP) for items with no PE icon
+  if (missingUwpItems.length > 0 && process.platform === 'win32') {
+    const uwpNames = missingUwpItems.map((x) => x.item.name);
+    const uwpMap = await extractUwpAppIconsBatch(uwpNames, app ? app.getPath('temp') : null);
+    for (const { item, fallbackPath } of missingUwpItems) {
+      if (uwpMap.has(item.name)) {
+        updated.set(item.id, uwpMap.get(item.name));
+      } else if (fallbackPath && !fallbackPath.toLowerCase().endsWith('.ico')) {
+        const fb = await extractIconDataUrl(app, fallbackPath);
+        if (fb) updated.set(item.id, fb);
+      }
+    }
   }
 
   return updated;
