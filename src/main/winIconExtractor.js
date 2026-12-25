@@ -557,46 +557,70 @@ public class DeskBoxShellIconExtractor {
 }
 "@
 
-Add-Type -TypeDefinition $code -ReferencedAssemblies System.Drawing
+$addTypeError = ''
+try {
+  Add-Type -TypeDefinition $code -ReferencedAssemblies System.Drawing -ErrorAction Stop
+} catch {
+  $addTypeError = [string]$_
+}
+
+$outLines = New-Object System.Collections.Generic.List[string]
+$errLines = New-Object System.Collections.Generic.List[string]
+if ($addTypeError) { $errLines.Add("ADD-TYPE: " + $addTypeError) }
 
 $raw = [System.IO.File]::ReadAllText($InputJson, [System.Text.Encoding]::UTF8)
-$items = @($raw | ConvertFrom-Json)
-$outLines = New-Object System.Collections.Generic.List[string]
+# IMPORTANT (Windows PowerShell 5.1): "$raw | ConvertFrom-Json" emits a JSON array as ONE object down the pipeline,
+# so wrapping it in @() yields a 1-element array containing the whole array. Assign first, then enumerate.
+$parsed = ConvertFrom-Json -InputObject $raw
+$items = New-Object System.Collections.ArrayList
+foreach ($p in $parsed) {
+  if ($p -is [System.Array]) { foreach ($q in $p) { [void]$items.Add($q) } } else { [void]$items.Add($p) }
+}
 $appsFolderLoaded = $false
 $appsList = @()
 
 foreach ($it in $items) {
-  if ($null -eq $it -or [string]::IsNullOrWhiteSpace($it.id)) { continue }
-  $b64 = [DeskBoxShellIconExtractor]::ExtractItem([string]$it.lnkPath, [string]$it.targetPath)
+  if ($null -eq $it -or [string]::IsNullOrWhiteSpace([string]$it.id)) { continue }
+  $b64 = ''
+  try {
+    $b64 = [DeskBoxShellIconExtractor]::ExtractItem([string]$it.lnkPath, [string]$it.targetPath)
+  } catch {
+    $errLines.Add("ITEM " + [string]$it.id + ": " + [string]$_)
+  }
 
   # Stage D: Fallback lookup in shell:AppsFolder by display name (for Microsoft Store / UWP apps)
-  if ([string]::IsNullOrEmpty($b64) -and -not [string]::IsNullOrWhiteSpace($it.name)) {
-    if (-not $appsFolderLoaded) {
-      $appsFolderLoaded = $true
-      try {
+  if ([string]::IsNullOrEmpty($b64) -and -not [string]::IsNullOrWhiteSpace([string]$it.name)) {
+    try {
+      if (-not $appsFolderLoaded) {
+        $appsFolderLoaded = $true
         $shellApp = New-Object -ComObject Shell.Application
         $appsList = @($shellApp.NameSpace('shell:AppsFolder').Items())
-      } catch {}
-    }
-    $cleanName = ([string]$it.name -replace '\s*-\s*快捷方式$', '').Trim()
-    if ($cleanName -and $appsList.Count -gt 0) {
-      $match = $appsList | Where-Object { $_.Name -eq $cleanName } | Select-Object -First 1
-      if (-not $match) {
-        $match = $appsList | Where-Object { $_.Name -like "$cleanName*" -or $_.Name -like "*$cleanName*" } | Select-Object -First 1
       }
-      if ($match -and $match.Path) {
-        $b64 = [DeskBoxShellIconExtractor]::ExtractFromAppsFolderId([string]$match.Path)
+      $cleanName = ([string]$it.name -replace '\s*-\s*快捷方式$', '').Trim()
+      if ($cleanName -and $appsList.Count -gt 0) {
+        $match = $appsList | Where-Object { $_.Name -eq $cleanName } | Select-Object -First 1
+        if (-not $match) {
+          $match = $appsList | Where-Object { $_.Name -like "$cleanName*" -or $_.Name -like "*$cleanName*" } | Select-Object -First 1
+        }
+        if ($match -and $match.Path) {
+          $b64 = [DeskBoxShellIconExtractor]::ExtractFromAppsFolderId([string]$match.Path)
+        }
       }
+    } catch {
+      $errLines.Add("APPS " + [string]$it.id + ": " + [string]$_)
     }
   }
 
   if (-not [string]::IsNullOrEmpty($b64)) {
-    $outLines.Add("$($it.id)|$b64")
+    $outLines.Add([string]$it.id + "|" + $b64)
+  } else {
+    $errLines.Add("MISS " + [string]$it.id)
   }
 }
 
 $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
 [System.IO.File]::WriteAllLines($OutputFile, $outLines, $utf8NoBom)
+[System.IO.File]::WriteAllLines($OutputFile + '.log', $errLines, $utf8NoBom)
 `;
 
 function expandWindowsEnv(str) {
@@ -630,6 +654,7 @@ async function extractItemsIconsWin32(requests, tempDir) {
     // Input JSON written as pure UTF-8 without BOM
     fs.writeFileSync(inputFile, JSON.stringify(requests), 'utf8');
 
+    let stderrText = '';
     await new Promise((resolve) => {
       execFile(
         'powershell.exe',
@@ -648,10 +673,17 @@ async function extractItemsIconsWin32(requests, tempDir) {
           '-OutputFile',
           outputFile
         ],
-        { windowsHide: true, timeout: 25000, maxBuffer: 4 * 1024 * 1024 },
-        () => resolve()
+        { windowsHide: true, timeout: 45000, maxBuffer: 16 * 1024 * 1024 },
+        (err, _stdout, stderr) => {
+          stderrText = `${err ? `EXIT: ${err.message}\n` : ''}${stderr || ''}`;
+          resolve();
+        }
       );
     });
+
+    let logText = '';
+    try { if (fs.existsSync(`${outputFile}.log`)) logText = fs.readFileSync(`${outputFile}.log`, 'utf8'); } catch {}
+    lastDiagnostics = `${logText}\n${stderrText}`.trim();
 
     if (fs.existsSync(outputFile)) {
       const content = fs.readFileSync(outputFile, 'utf8');
@@ -660,7 +692,7 @@ async function extractItemsIconsWin32(requests, tempDir) {
         if (!line) continue;
         const sepIdx = line.indexOf('|');
         if (sepIdx <= 0) continue;
-        const id = line.slice(0, sepIdx).trim();
+        const id = line.slice(0, sepIdx).replace(/^\uFEFF/, '').trim();
         const dataUrl = line.slice(sepIdx + 1).trim();
         if (id && dataUrl.startsWith('data:image/png;base64,')) {
           map.set(id, dataUrl);
@@ -668,17 +700,25 @@ async function extractItemsIconsWin32(requests, tempDir) {
       }
     }
   } catch (err) {
+    lastDiagnostics = `JS: ${err.message}`;
     console.warn('[DeskBox] Unified Windows icon extraction failed:', err.message);
   } finally {
     try { if (fs.existsSync(scriptFile)) fs.unlinkSync(scriptFile); } catch {}
     try { if (fs.existsSync(inputFile)) fs.unlinkSync(inputFile); } catch {}
     try { if (fs.existsSync(outputFile)) fs.unlinkSync(outputFile); } catch {}
+    try { if (fs.existsSync(`${outputFile}.log`)) fs.unlinkSync(`${outputFile}.log`); } catch {}
   }
 
   return map;
 }
 
+let lastDiagnostics = '';
+function getLastIconDiagnostics() {
+  return lastDiagnostics;
+}
+
 module.exports = {
   expandWindowsEnv,
-  extractItemsIconsWin32
+  extractItemsIconsWin32,
+  getLastIconDiagnostics
 };

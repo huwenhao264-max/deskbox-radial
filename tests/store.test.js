@@ -130,39 +130,62 @@ test('extractItemsIconsWin32 extracts icons for Chinese-named .exe, .lnk, .ico, 
   const cnIco = path.join(cnDir, '飞书图标.ico');
   fs.copyFileSync(srcIco, cnIco);
 
-  // 3) Create real .lnk shortcuts via PowerShell WScript.Shell (including Chinese .exe, custom .ico, and Drive C:\)
-  const lnkExe = path.join(cnDir, '钉钉测试_快捷方式.lnk');
-  const lnkIco = path.join(cnDir, '飞书测试_快捷方式.lnk');
-  const lnkDrive = path.join(cnDir, 'G (lh) - 快捷方式.lnk');
+  // 3) Create real .lnk shortcuts via WScript.Shell. WScript.Shell cannot handle characters outside the
+  //    system ANSI code page (CI runners are en-US), so build them in an ASCII folder with ASCII targets,
+  //    then rename the .lnk files to Chinese names with Node (rename is fully Unicode-safe).
+  const asciiDir = path.join(baseDir, 'ascii_src');
+  fs.mkdirSync(asciiDir, { recursive: true });
+  const asciiExe = path.join(asciiDir, 'dingtalk_app.exe');
+  fs.copyFileSync(sysExplorer, asciiExe);
+  const asciiIco = path.join(asciiDir, 'feishu.ico');
+  fs.copyFileSync(srcIco, asciiIco);
+
+  const tmpLnkExe = path.join(asciiDir, 'l1.lnk');
+  const tmpLnkIco = path.join(asciiDir, 'l2.lnk');
+  const tmpLnkDrive = path.join(asciiDir, 'l3.lnk');
+  const q = (s) => s.replace(/'/g, "''");
 
   const psMakeLinks = path.join(baseDir, 'make_links.ps1');
   const psContent = [
+    "$ErrorActionPreference = 'Stop'",
     '$ws = New-Object -ComObject WScript.Shell',
-    `$s1 = $ws.CreateShortcut('${lnkExe.replace(/'/g, "''")}')`,
-    `$s1.TargetPath = '${cnExe.replace(/'/g, "''")}'`,
+    `$s1 = $ws.CreateShortcut('${q(tmpLnkExe)}')`,
+    `$s1.TargetPath = '${q(asciiExe)}'`,
     '$s1.Save()',
-    `$s2 = $ws.CreateShortcut('${lnkIco.replace(/'/g, "''")}')`,
-    `$s2.TargetPath = '${sysNotepad.replace(/'/g, "''")}'`,
-    `$s2.IconLocation = '${cnIco.replace(/'/g, "''")},0'`,
+    `$s2 = $ws.CreateShortcut('${q(tmpLnkIco)}')`,
+    `$s2.TargetPath = '${q(sysNotepad)}'`,
+    `$s2.IconLocation = '${q(asciiIco)},0'`,
     '$s2.Save()',
-    `$s3 = $ws.CreateShortcut('${lnkDrive.replace(/'/g, "''")}')`,
+    `$s3 = $ws.CreateShortcut('${q(tmpLnkDrive)}')`,
     "$s3.TargetPath = 'C:\\'",
     '$s3.Save()'
   ].join('\r\n');
-  fs.writeFileSync(psMakeLinks, '\uFEFF' + psContent, 'utf8');
+  fs.writeFileSync(psMakeLinks, psContent, 'utf8');
   execFileSync('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', psMakeLinks]);
 
+  const lnkExe = path.join(cnDir, '钉钉测试_快捷方式.lnk');
+  const lnkIco = path.join(cnDir, '飞书测试_快捷方式.lnk');
+  const lnkDrive = path.join(cnDir, 'G (lh) - 快捷方式.lnk');
+  fs.renameSync(tmpLnkExe, lnkExe);
+  fs.renameSync(tmpLnkIco, lnkIco);
+  fs.renameSync(tmpLnkDrive, lnkDrive);
+
+  const { getLastIconDiagnostics } = require('../src/main/winIconExtractor');
   const iconMap = await extractItemsIconsWin32([
     { id: '0', lnkPath: '', targetPath: cnExe, name: 'DeskBox 桌面收纳盒' },
-    { id: '1', lnkPath: lnkExe, targetPath: cnExe, name: '钉钉' },
+    { id: '1', lnkPath: lnkExe, targetPath: '', name: '钉钉' },
     { id: '2', lnkPath: lnkIco, targetPath: '', name: '飞书' },
     { id: '3', lnkPath: lnkDrive, targetPath: '', name: 'G (lh) - 快捷方式' },
-    { id: '4', lnkPath: '', targetPath: sysNotepad, name: '记事本' }
+    { id: '4', lnkPath: '', targetPath: sysNotepad, name: '记事本' },
+    { id: '5', lnkPath: '', targetPath: cnIco, name: '飞书图标' }
   ], baseDir);
 
-  assert.ok(iconMap.get('0') && iconMap.get('0').startsWith('data:image/png;base64,'), 'Chinese .exe icon extracted');
-  assert.ok(iconMap.get('1') && iconMap.get('1').startsWith('data:image/png;base64,'), 'Chinese .lnk -> .exe icon extracted');
-  assert.ok(iconMap.get('2') && iconMap.get('2').startsWith('data:image/png;base64,'), 'Custom .ico .lnk icon extracted');
-  assert.ok(iconMap.get('3') && iconMap.get('3').startsWith('data:image/png;base64,'), 'Drive .lnk PIDL icon extracted');
-  assert.ok(iconMap.get('4') && iconMap.get('4').startsWith('data:image/png;base64,'), 'System32 .mun exe icon extracted');
+  const diag = getLastIconDiagnostics();
+  const ok = (id) => Boolean(iconMap.get(id) && iconMap.get(id).startsWith('data:image/png;base64,'));
+  assert.ok(ok('0'), `Chinese .exe icon extracted\n${diag}`);
+  assert.ok(ok('1'), `Chinese .lnk -> .exe icon extracted\n${diag}`);
+  assert.ok(ok('2'), `Custom .ico .lnk icon extracted\n${diag}`);
+  assert.ok(ok('3'), `Drive .lnk PIDL icon extracted\n${diag}`);
+  assert.ok(ok('4'), `System32 .mun exe icon extracted\n${diag}`);
+  assert.ok(ok('5'), `Chinese .ico extracted\n${diag}`);
 });
