@@ -3,9 +3,10 @@ const path = require('path');
 const { execFile } = require('child_process');
 
 /**
- * PowerShell + C# IShellItemImageFactory extractor:
- * Uses the exact same Windows Shell API that Windows Explorer Desktop uses,
- * preserving full 32-bit ARGB transparency via GetDIBits (top-down 32bpp DIB).
+ * PowerShell + Win32 PrivateExtractIconsW extractor:
+ * Reads embedded 128x128 32-bit ARGB icon resources directly from .exe, .dll, and .ico files
+ * (supporting both 0-based icon indices and negative resource IDs).
+ * Never produces generic .lnk white-paper or shortcut-arrow overlay icons.
  */
 const PS_ICON_SCRIPT = `
 param([string]$InputJson)
@@ -19,140 +20,77 @@ using System.Drawing.Imaging;
 using System.IO;
 using System.Runtime.InteropServices;
 
-public class DeskBoxIconExtractor {
-  [StructLayout(LayoutKind.Sequential)]
-  public struct SIZE { public int cx; public int cy; }
+public class DeskBoxPeIconExtractor {
+  [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+  static extern uint PrivateExtractIcons(
+    string szFileName,
+    int nIconIndex,
+    int cxIcon,
+    int cyIcon,
+    IntPtr[] phicon,
+    uint[] piconid,
+    uint nIcons,
+    uint flags);
 
-  [StructLayout(LayoutKind.Sequential)]
-  struct BITMAP {
-    public int bmType;
-    public int bmWidth;
-    public int bmHeight;
-    public int bmWidthBytes;
-    public ushort bmPlanes;
-    public ushort bmBitsPixel;
-    public IntPtr bmBits;
-  }
-
-  [StructLayout(LayoutKind.Sequential)]
-  struct BITMAPINFOHEADER {
-    public uint biSize;
-    public int biWidth;
-    public int biHeight;
-    public ushort biPlanes;
-    public ushort biBitCount;
-    public uint biCompression;
-    public uint biSizeImage;
-    public int biXPelsPerMeter;
-    public int biYPelsPerMeter;
-    public uint biClrUsed;
-    public uint biClrImportant;
-  }
-
-  [ComImport]
-  [InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
-  [Guid("bcc18b79-ba16-442f-80c4-8a59c30c463b")]
-  public interface IShellItemImageFactory {
-    [PreserveSig]
-    int GetImage([In, MarshalAs(UnmanagedType.Struct)] SIZE size, [In] int flags, [Out] out IntPtr phbm);
-  }
-
-  [DllImport("shell32.dll", CharSet = CharSet.Unicode, PreserveSig = false)]
-  static extern void SHCreateItemFromParsingName(
-    [In] string pszPath,
-    [In] IntPtr pbc,
-    [In, MarshalAs(UnmanagedType.LPStruct)] Guid riid,
-    [Out, MarshalAs(UnmanagedType.Interface)] out IShellItemImageFactory ppv);
-
-  [DllImport("gdi32.dll")]
+  [DllImport("user32.dll")]
   [return: MarshalAs(UnmanagedType.Bool)]
-  static extern bool DeleteObject(IntPtr hObject);
+  static extern bool DestroyIcon(IntPtr hIcon);
 
-  [DllImport("gdi32.dll")]
-  static extern int GetObject(IntPtr hObject, int nCount, ref BITMAP lpObject);
-
-  [DllImport("gdi32.dll")]
-  static extern int GetDIBits(IntPtr hdc, IntPtr hbmp, uint uStartScan, uint cScanLines, byte[] lpvBits, ref BITMAPINFOHEADER lpbmi, uint uUsage);
-
-  [DllImport("user32.dll")]
-  static extern IntPtr GetDC(IntPtr hWnd);
-
-  [DllImport("user32.dll")]
-  static extern int ReleaseDC(IntPtr hWnd, IntPtr hDC);
-
-  static Bitmap HBitmapToArgbBitmap(IntPtr hBitmap) {
-    BITMAP bm = new BITMAP();
-    if (GetObject(hBitmap, Marshal.SizeOf(typeof(BITMAP)), ref bm) == 0) return null;
-    int w = bm.bmWidth;
-    int h = bm.bmHeight;
-    if (w <= 0 || h <= 0) return null;
-
-    BITMAPINFOHEADER bmi = new BITMAPINFOHEADER();
-    bmi.biSize = (uint)Marshal.SizeOf(typeof(BITMAPINFOHEADER));
-    bmi.biWidth = w;
-    bmi.biHeight = -h; // top-down DIB
-    bmi.biPlanes = 1;
-    bmi.biBitCount = 32;
-    bmi.biCompression = 0; // BI_RGB
-
-    byte[] pixels = new byte[w * h * 4];
-    IntPtr hdc = GetDC(IntPtr.Zero);
-    int res = GetDIBits(hdc, hBitmap, 0, (uint)h, pixels, ref bmi, 0);
-    ReleaseDC(IntPtr.Zero, hdc);
-    if (res == 0) return null;
-
-    bool hasAlpha = false;
-    for (int i = 3; i < pixels.Length; i += 4) {
-      if (pixels[i] != 0) { hasAlpha = true; break; }
+  static string BitmapToDataUrl(Bitmap bmp) {
+    if (bmp == null) return "";
+    using (MemoryStream ms = new MemoryStream()) {
+      bmp.Save(ms, ImageFormat.Png);
+      return "data:image/png;base64," + Convert.ToBase64String(ms.ToArray());
     }
-    if (!hasAlpha) {
-      for (int i = 3; i < pixels.Length; i += 4) pixels[i] = 255;
-    }
-
-    Bitmap bmp = new Bitmap(w, h, PixelFormat.Format32bppArgb);
-    BitmapData data = bmp.LockBits(new Rectangle(0, 0, w, h), ImageLockMode.WriteOnly, PixelFormat.Format32bppArgb);
-    Marshal.Copy(pixels, 0, data.Scan0, pixels.Length);
-    bmp.UnlockBits(data);
-    return bmp;
   }
 
-  public static string ExtractBase64(string path, int size) {
-    if (string.IsNullOrEmpty(path) || !File.Exists(path) && !Directory.Exists(path)) return "";
-    // Direct .ico file rendering
-    if (path.EndsWith(".ico", StringComparison.OrdinalIgnoreCase) && File.Exists(path)) {
+  public static string ExtractBase64(string filePath, int iconIndex, int size) {
+    if (string.IsNullOrEmpty(filePath) || !File.Exists(filePath)) return "";
+
+    // 1) Direct .ico file
+    if (filePath.EndsWith(".ico", StringComparison.OrdinalIgnoreCase)) {
       try {
-        using (Icon ico = new Icon(path, new Size(size, size)))
-        using (Bitmap bmp = ico.ToBitmap())
-        using (MemoryStream ms = new MemoryStream()) {
-          bmp.Save(ms, ImageFormat.Png);
-          return "data:image/png;base64," + Convert.ToBase64String(ms.ToArray());
+        using (Icon ico = new Icon(filePath, new Size(size, size)))
+        using (Bitmap bmp = ico.ToBitmap()) {
+          return BitmapToDataUrl(bmp);
         }
       } catch {}
     }
-    IntPtr hBitmap = IntPtr.Zero;
-    try {
-      Guid iid = new Guid("bcc18b79-ba16-442f-80c4-8a59c30c463b");
-      IShellItemImageFactory factory;
-      SHCreateItemFromParsingName(path, IntPtr.Zero, iid, out factory);
-      SIZE sz = new SIZE { cx = size, cy = size };
-      // 0x04 = SIIGBF_ICONONLY, 0x100 = SIIGBF_SCALEUP
-      int hr = factory.GetImage(sz, 0x04, out hBitmap);
-      if (hr != 0 || hBitmap == IntPtr.Zero) {
-        hr = factory.GetImage(sz, 0x00, out hBitmap);
-      }
-      if (hr != 0 || hBitmap == IntPtr.Zero) return "";
-      using (Bitmap bmp = HBitmapToArgbBitmap(hBitmap)) {
-        if (bmp == null) return "";
-        using (MemoryStream ms = new MemoryStream()) {
-          bmp.Save(ms, ImageFormat.Png);
-          return "data:image/png;base64," + Convert.ToBase64String(ms.ToArray());
+
+    // 2) Direct PE resource extraction (.exe / .dll / .ico) at high resolution (128 -> 64 -> 48)
+    int[] sizes = new int[] { size, 64, 48, 32 };
+    foreach (int s in sizes) {
+      IntPtr[] hIcons = new IntPtr[1];
+      uint[] iconIds = new uint[1];
+      try {
+        uint count = PrivateExtractIcons(filePath, iconIndex, s, s, hIcons, iconIds, 1, 0);
+        if (count > 0 && hIcons[0] != IntPtr.Zero) {
+          try {
+            using (Icon ico = Icon.FromHandle(hIcons[0]))
+            using (Bitmap bmp = ico.ToBitmap()) {
+              return BitmapToDataUrl(bmp);
+            }
+          } finally {
+            DestroyIcon(hIcons[0]);
+          }
         }
-      }
-    } catch {
-      return "";
-    } finally {
-      if (hBitmap != IntPtr.Zero) DeleteObject(hBitmap);
+      } catch {}
     }
+
+    // 3) Fallback: ExtractAssociatedIcon for .exe
+    if (filePath.EndsWith(".exe", StringComparison.OrdinalIgnoreCase)) {
+      try {
+        using (Icon ico = Icon.ExtractAssociatedIcon(filePath)) {
+          if (ico != null) {
+            using (Bitmap bmp = ico.ToBitmap()) {
+              return BitmapToDataUrl(bmp);
+            }
+          }
+        }
+      } catch {}
+    }
+
+    return "";
   }
 }
 "@
@@ -160,13 +98,17 @@ public class DeskBoxIconExtractor {
 Add-Type -TypeDefinition $code -ReferencedAssemblies System.Drawing
 
 $raw = [System.IO.File]::ReadAllText($InputJson, [System.Text.Encoding]::UTF8)
-$paths = $raw | ConvertFrom-Json
-if ($paths -is [string]) { $paths = @($paths) }
+$specs = $raw | ConvertFrom-Json
+if ($specs -isnot [System.Array]) { $specs = @($specs) }
 $result = @{}
-foreach ($p in $paths) {
-  if ([string]::IsNullOrWhiteSpace($p)) { continue }
-  $b64 = [DeskBoxIconExtractor]::ExtractBase64($p, 128)
-  if ($b64) { $result[$p] = $b64 }
+foreach ($item in $specs) {
+  if ($null -eq $item -or [string]::IsNullOrWhiteSpace($item.path)) { continue }
+  $idx = 0
+  if ($null -ne $item.index) { $idx = [int]$item.index }
+  $key = $item.key
+  if ([string]::IsNullOrWhiteSpace($key)) { $key = "$($item.path)|$idx" }
+  $b64 = [DeskBoxPeIconExtractor]::ExtractBase64($item.path, $idx, 128)
+  if ($b64) { $result[$key] = $b64 }
 }
 $result | ConvertTo-Json -Compress
 `;
@@ -176,34 +118,53 @@ function expandWindowsEnv(str) {
   return str.replace(/%([^%]+)%/g, (match, name) => process.env[name] || match);
 }
 
+function makeSpecKey(filePath, index = 0) {
+  return `${filePath}|${Number.isFinite(index) ? index : 0}`;
+}
+
 /**
- * Batch-extract high-resolution 128x128 transparent PNG icons on Windows
- * using Windows Explorer's native IShellItemImageFactory.
- * Returns a Map<string, string> of path -> data:image/png;base64,...
+ * Batch-extract high-resolution 128x128 transparent PNG icons directly from
+ * .exe / .dll / .ico PE resources on Windows using PrivateExtractIconsW.
+ * specs: Array<{ path: string, index?: number }>
+ * Returns Map<specKey, dataUrl>
  */
-async function extractWindowsIconsBatch(filePaths, tempDir) {
+async function extractWindowsIconsBatch(specs, tempDir) {
   const map = new Map();
-  if (process.platform !== 'win32' || !Array.isArray(filePaths) || filePaths.length === 0) {
+  if (process.platform !== 'win32' || !Array.isArray(specs) || specs.length === 0) {
     return map;
   }
 
-  const uniquePaths = Array.from(new Set(filePaths.filter((p) => typeof p === 'string' && p.trim())));
-  if (uniquePaths.length === 0) return map;
+  const deduped = [];
+  const seen = new Set();
+  for (const s of specs) {
+    const p = typeof s === 'string' ? s : (s && s.path);
+    const idx = (typeof s === 'object' && s && Number.isFinite(s.index)) ? s.index : 0;
+    if (!p || typeof p !== 'string' || !p.trim()) continue;
+    const ext = path.extname(p).toLowerCase();
+    // Only run PE icon extraction on real icon containers (.exe, .dll, .ico)
+    if (ext !== '.exe' && ext !== '.dll' && ext !== '.ico') continue;
+    const key = makeSpecKey(p, idx);
+    if (seen.has(key)) continue;
+    seen.add(key);
+    deduped.push({ path: p, index: idx, key });
+  }
+
+  if (deduped.length === 0) return map;
 
   const workDir = tempDir || require('os').tmpdir();
   const stamp = `${Date.now()}_${Math.random().toString(16).slice(2, 8)}`;
-  const scriptFile = path.join(workDir, `deskbox_icon_${stamp}.ps1`);
-  const inputFile = path.join(workDir, `deskbox_paths_${stamp}.json`);
+  const scriptFile = path.join(workDir, `deskbox_peicon_${stamp}.ps1`);
+  const inputFile = path.join(workDir, `deskbox_pespecs_${stamp}.json`);
 
   try {
     if (!fs.existsSync(workDir)) fs.mkdirSync(workDir, { recursive: true });
     fs.writeFileSync(scriptFile, '\uFEFF' + PS_ICON_SCRIPT, 'utf8');
-    fs.writeFileSync(inputFile, JSON.stringify(uniquePaths), 'utf8');
+    fs.writeFileSync(inputFile, JSON.stringify(deduped), 'utf8');
 
     const stdout = await new Promise((resolve) => {
       execFile(
         'powershell.exe',
-        ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-WindowStyle', 'Hidden', '-File', scriptFile, '-InputJson', inputFile],
+        ['-STA', '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-WindowStyle', 'Hidden', '-File', scriptFile, '-InputJson', inputFile],
         { windowsHide: true, timeout: 15000, maxBuffer: 20 * 1024 * 1024 },
         (err, out) => {
           if (err) return resolve('');
@@ -223,7 +184,7 @@ async function extractWindowsIconsBatch(filePaths, tempDir) {
       }
     }
   } catch (err) {
-    console.warn('[DeskBox] Windows shell icon batch extraction failed:', err.message);
+    console.warn('[DeskBox] Windows PE icon batch extraction failed:', err.message);
   } finally {
     try { if (fs.existsSync(scriptFile)) fs.unlinkSync(scriptFile); } catch {}
     try { if (fs.existsSync(inputFile)) fs.unlinkSync(inputFile); } catch {}
@@ -234,5 +195,6 @@ async function extractWindowsIconsBatch(filePaths, tempDir) {
 
 module.exports = {
   expandWindowsEnv,
+  makeSpecKey,
   extractWindowsIconsBatch
 };
