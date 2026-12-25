@@ -45,6 +45,8 @@ contextBridge.exposeInMainWorld('deskboxAPI', {
   startDragOut: (itemId) => ipcRenderer.send('deskbox:start-drag-out', itemId),
   restoreToDesktop: (itemId) => ipcRenderer.invoke('deskbox:restore-to-desktop', itemId),
   addSystemEntries: (keys) => ipcRenderer.invoke('deskbox:add-system-entries', keys),
+  refreshAllIcons: () => ipcRenderer.invoke('deskbox:refresh-all-icons'),
+  pickCustomIcon: (itemId) => ipcRenderer.invoke('deskbox:pick-custom-icon', itemId),
 
   // Group operations
   addGroup: (name) => ipcRenderer.invoke('deskbox:add-group', name),

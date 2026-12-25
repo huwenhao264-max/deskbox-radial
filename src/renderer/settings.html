@@ -284,6 +284,7 @@
         <button id="btnScanDesktop" class="mini-btn">一键导入桌面快捷方式</button>
         <button id="btnPickFiles" class="mini-btn">手动添加软件 / 文件</button>
         <button id="btnSystemEntries" class="mini-btn">添加系统入口（此电脑 / 回收站等）</button>
+        <button id="btnRefreshIcons" class="mini-btn">一键刷新修复全部图标</button>
       </div>
 
       <div class="slider-row">
@@ -527,6 +528,25 @@
         showToast(`已添加 ${res.addedCount} 个系统入口`);
       } else {
         showToast('所选系统入口已在圆盘中');
+      }
+    });
+
+    document.getElementById('btnRefreshIcons').addEventListener('click', async (e) => {
+      const btn = e.currentTarget;
+      if (btn.disabled) return;
+      btn.disabled = true;
+      const oldText = btn.textContent;
+      btn.textContent = '正在刷新修复图标...';
+      try {
+        const res = await api.refreshAllIcons();
+        if (res && res.refreshedCount > 0) {
+          showToast(`已刷新修复 ${res.refreshedCount} 个图标`);
+        } else {
+          showToast('没有可刷新的图标');
+        }
+      } finally {
+        btn.disabled = false;
+        btn.textContent = oldText;
       }
     });
 

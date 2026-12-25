@@ -15,13 +15,13 @@ const {
 } = require('electron');
 
 const { DeskBoxStore } = require('./store');
-const { resolveFileEntry, scanDesktopShortcuts } = require('./shortcutResolver');
+const { resolveFileEntry, scanDesktopShortcuts, refreshItemsIcons } = require('./shortcutResolver');
 const { resolveSystemEntries } = require('./systemEntries');
 
 // Window dimensions (includes shadow padding so transparent window doesn't clip glow)
 const COLLAPSED_SIZE = { width: 84, height: 84 };
 const EXPANDED_SIZE = { width: 440, height: 440 };
-const SETTINGS_SIZE = { width: 306, height: 618 };
+const SETTINGS_SIZE = { width: 306, height: 654 };
 
 let mainWindow = null;
 let settingsWindow = null;
@@ -677,6 +677,50 @@ function setupIpcHandlers() {
     const added = store.addItems(entries, 'frequent');
     broadcastState(added.state);
     return added;
+  });
+
+  ipcMain.handle('deskbox:refresh-all-icons', async () => {
+    const items = store.getState().items;
+    const iconMap = await refreshItemsIcons(items, { app, shell });
+    let refreshedCount = 0;
+    for (const [itemId, iconDataUrl] of iconMap.entries()) {
+      store.updateItem(itemId, { iconDataUrl });
+      refreshedCount += 1;
+    }
+    const nextState = store.getState();
+    broadcastState(nextState);
+    return { ok: true, refreshedCount, state: nextState };
+  });
+
+  ipcMain.handle('deskbox:pick-custom-icon', async (_event, itemId) => {
+    if (!mainWindow || mainWindow.isDestroyed()) return { ok: false };
+    isDragging = true;
+    try {
+      const result = await dialog.showOpenDialog(mainWindow, {
+        title: '选择自定义图标图片',
+        properties: ['openFile'],
+        filters: [
+          { name: '图标与图片', extensions: ['png', 'ico', 'jpg', 'jpeg', 'webp', 'svg'] }
+        ]
+      });
+      if (result.canceled || !result.filePaths.length) return { ok: false };
+      const imgPath = result.filePaths[0];
+      let dataUrl = null;
+      if (imgPath.toLowerCase().endsWith('.svg')) {
+        dataUrl = `data:image/svg+xml;base64,${fs.readFileSync(imgPath).toString('base64')}`;
+      } else {
+        const img = nativeImage.createFromPath(imgPath);
+        if (img && !img.isEmpty()) {
+          dataUrl = img.resize({ width: 128, height: 128 }).toDataURL();
+        }
+      }
+      if (!dataUrl) return { ok: false, error: '无法读取所选图片' };
+      const res = store.updateItem(itemId, { iconDataUrl: dataUrl });
+      broadcastState(res.state);
+      return { ok: true, state: res.state };
+    } finally {
+      isDragging = false;
+    }
   });
 
   ipcMain.handle('deskbox:restore-to-desktop', (_event, itemId) => {

@@ -480,6 +480,19 @@ function openItemContextMenu(x, y, item) {
       }
     },
     {
+      label: '自定义图标',
+      onClick: async () => {
+        const res = await api.pickCustomIcon(item.id);
+        if (res && res.ok) {
+          appState = res.state;
+          renderAll();
+          showToast('已更新图标');
+        } else if (res && res.error) {
+          showToast(res.error);
+        }
+      }
+    },
+    {
       label: '重命名',
       onClick: () => {
         editingItemId = item.id;
