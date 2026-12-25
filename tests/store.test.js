@@ -85,7 +85,12 @@ test('shortcutResolver cleans Windows extensions and parses .url files', async (
   assert.equal(parsed.iconFile, 'C:\\icon.ico');
 
   const vaultDir = path.join(dir, 'vault');
-  const entry = await resolveFileEntry(urlFile, { vaultDir });
+  const entry = await resolveFileEntry(urlFile, {
+    vaultDir,
+    readNative: async () => ({ icons: new Map(), stock: [] }),
+    readStore: async () => new Map(),
+    probe: async () => []
+  });
   assert.equal(entry.name, 'GitHub');
   assert.equal(entry.targetPath, 'https://github.com');
   assert.equal(entry.ext, '.url');
@@ -106,33 +111,41 @@ test('resolveSystemEntries resolves built-in Windows system entries with SVG ico
   assert.equal(entries[1].name, '回收站');
 });
 
-test('extractItemsIconsWin32 extracts icons for Chinese-named .exe, .lnk, .ico, and Drive shortcuts on Windows', async (t) => {
+test('Real Windows verification: direct PE/ICO reader + multi-item PowerShell Shell/Resource/Stock batch on Chinese paths', async (t) => {
   if (process.platform !== 'win32') {
     t.skip('Windows-only native icon extraction test');
     return;
   }
   const { execFileSync } = require('node:child_process');
-  const { extractItemsIconsWin32 } = require('../src/main/winIconExtractor');
+  const { readIconResource } = require('../src/main/iconResource');
+  const { makeSpecKey, extractWindowsIconsBatch } = require('../src/main/winIconExtractor');
 
   const baseDir = createTempDir();
   const cnDir = path.join(baseDir, '测试中文目录_收纳盒');
   fs.mkdirSync(cnDir, { recursive: true });
 
-  // 1) Copy explorer.exe (guaranteed embedded 256px PNG icon on all Windows versions) to a Chinese-named .exe
   const winRoot = process.env.SystemRoot || 'C:\\Windows';
   const sysExplorer = path.join(winRoot, 'explorer.exe');
   const sysNotepad = path.join(winRoot, 'System32', 'notepad.exe');
   const cnExe = path.join(cnDir, 'DeskBox 桌面收纳盒.exe');
   fs.copyFileSync(sysExplorer, cnExe);
 
-  // 2) Copy assets/icon.ico to a Chinese-named .ico ("飞书图标.ico")
   const srcIco = path.join(__dirname, '../assets/icon.ico');
   const cnIco = path.join(cnDir, '飞书图标.ico');
   fs.copyFileSync(srcIco, cnIco);
 
-  // 3) Create real .lnk shortcuts via WScript.Shell. WScript.Shell cannot handle characters outside the
-  //    system ANSI code page (CI runners are en-US), so build them in an ASCII folder with ASCII targets,
-  //    then rename the .lnk files to Chinese names with Node (rename is fully Unicode-safe).
+  // 1) Pure Node.js direct PE & ICO extraction (zero PowerShell!)
+  const directExeIcon = readIconResource(cnExe, 0, {
+    createFromBitmap: () => ({ isEmpty: () => false, toDataURL: () => 'data:image/png;base64,iVBORw0KGgo=' })
+  });
+  assert.ok(directExeIcon && directExeIcon.startsWith('data:image/png;base64,iVBOR'), 'Direct pure-Node PE reader extracted Chinese .exe 256px PNG icon');
+
+  const directIcoIcon = readIconResource(cnIco, 0, {
+    createFromBitmap: () => ({ isEmpty: () => false, toDataURL: () => 'data:image/png;base64,iVBORw0KGgo=' })
+  });
+  assert.ok(directIcoIcon && directIcoIcon.startsWith('data:image/png;base64,iVBOR'), 'Direct pure-Node ICO reader extracted Chinese .ico PNG icon');
+
+  // 2) Real Windows PowerShell 5.1 batch extraction (Shell + Resource + Stock default samples)
   const asciiDir = path.join(baseDir, 'ascii_src');
   fs.mkdirSync(asciiDir, { recursive: true });
   const asciiExe = path.join(asciiDir, 'dingtalk_app.exe');
@@ -170,22 +183,19 @@ test('extractItemsIconsWin32 extracts icons for Chinese-named .exe, .lnk, .ico, 
   fs.renameSync(tmpLnkIco, lnkIco);
   fs.renameSync(tmpLnkDrive, lnkDrive);
 
-  const { getLastIconDiagnostics } = require('../src/main/winIconExtractor');
-  const iconMap = await extractItemsIconsWin32([
-    { id: '0', lnkPath: '', targetPath: cnExe, name: 'DeskBox 桌面收纳盒' },
-    { id: '1', lnkPath: lnkExe, targetPath: '', name: '钉钉' },
-    { id: '2', lnkPath: lnkIco, targetPath: '', name: '飞书' },
-    { id: '3', lnkPath: lnkDrive, targetPath: '', name: 'G (lh) - 快捷方式' },
-    { id: '4', lnkPath: '', targetPath: sysNotepad, name: '记事本' },
-    { id: '5', lnkPath: '', targetPath: cnIco, name: '飞书图标' }
-  ], baseDir);
+  const logs = [];
+  const batch = await extractWindowsIconsBatch([
+    { path: lnkExe, index: 0, kind: 'shell' },
+    { path: lnkIco, index: 0, kind: 'shell' },
+    { path: lnkDrive, index: 0, kind: 'shell' },
+    { path: cnExe, index: 0, kind: 'resource' },
+    { path: sysNotepad, index: 0, kind: 'resource' }
+  ], baseDir, (msg) => logs.push(msg));
 
-  const diag = getLastIconDiagnostics();
-  const ok = (id) => Boolean(iconMap.get(id) && iconMap.get(id).startsWith('data:image/png;base64,'));
-  assert.ok(ok('0'), `Chinese .exe icon extracted\n${diag}`);
-  assert.ok(ok('1'), `Chinese .lnk -> .exe icon extracted\n${diag}`);
-  assert.ok(ok('2'), `Custom .ico .lnk icon extracted\n${diag}`);
-  assert.ok(ok('3'), `Drive .lnk PIDL icon extracted\n${diag}`);
-  assert.ok(ok('4'), `System32 .mun exe icon extracted\n${diag}`);
-  assert.ok(ok('5'), `Chinese .ico extracted\n${diag}`);
+  assert.ok(batch.stock.length >= 2, `Stock default icons sampled (${batch.stock.length}), logs=${logs.join(',')}`);
+  assert.ok(batch.icons.get(makeSpecKey(lnkExe, 0, 'shell')), `Chinese .lnk -> .exe Shell icon extracted, logs=${logs.join(',')}`);
+  assert.ok(batch.icons.get(makeSpecKey(lnkIco, 0, 'shell')), `Chinese .lnk -> .ico Shell icon extracted, logs=${logs.join(',')}`);
+  assert.ok(batch.icons.get(makeSpecKey(lnkDrive, 0, 'shell')), `Drive .lnk Shell icon extracted, logs=${logs.join(',')}`);
+  assert.ok(batch.icons.get(makeSpecKey(cnExe, 0, 'resource')), `Chinese .exe Resource icon extracted, logs=${logs.join(',')}`);
+  assert.ok(batch.icons.get(makeSpecKey(sysNotepad, 0, 'resource')), `Win11 System32 .mun notepad Resource icon extracted, logs=${logs.join(',')}`);
 });

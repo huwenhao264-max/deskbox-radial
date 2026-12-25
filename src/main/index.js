@@ -15,7 +15,7 @@ const {
 } = require('electron');
 
 const { DeskBoxStore } = require('./store');
-const { resolveFileEntriesBatch, scanDesktopShortcuts, refreshItemsIcons } = require('./shortcutResolver');
+const { resolveFileEntries, scanDesktopShortcuts, refreshItemsIcons } = require('./shortcutResolver');
 const { resolveSystemEntries } = require('./systemEntries');
 
 // Window dimensions (includes shadow padding so transparent window doesn't clip glow)
@@ -385,6 +385,31 @@ function createTray() {
   refreshTrayMenu();
 }
 
+let iconQueue = Promise.resolve();
+function refreshIcons(mode, id) {
+  // Serialize startup repairs and explicit requests. Re-check the data before
+  // committing to avoid replacing a manual icon picked during extraction.
+  const run = async () => {
+    const items = store.getState().items.filter(i => {
+      if (i.ext === '.sys') return false;
+      if (mode === 'one') return i.id === id;
+      if (i.customIcon) return false;
+      if (mode === 'auto') return !i.iconReviewed && ['.lnk', '.exe', '.url'].includes(i.ext);
+      return true;
+    });
+    if (!items.length) return { ok: true, refreshedCount: 0, unchanged: 0, missing: 0, state: store.getState() };
+    const images = await refreshItemsIcons(items, { app, shell, nativeImage }, mode);
+    const res = store.applyIconRefresh(items, images, mode);
+    if (res.ok && res.refreshedCount) broadcastState(res.state);
+    return res;
+  };
+  iconQueue = iconQueue.then(run).catch(err => {
+    console.warn('[DeskBox] Icon refresh failed:', err.message);
+    return { ok: false, error: '刷新失败，已保留原图标' };
+  });
+  return iconQueue;
+}
+
 function setupIpcHandlers() {
   ipcMain.handle('deskbox:get-state', () => ({
     ...store.getState(),
@@ -545,7 +570,7 @@ function setupIpcHandlers() {
       return { state: store.getState(), addedCount: 0, skippedCount: 0, desktopCandidates: [] };
     }
     const vaultDir = getVaultDir();
-    const resolved = await resolveFileEntriesBatch(filePaths, { app, shell, vaultDir });
+    const resolved = await resolveFileEntries(filePaths, { app, shell, vaultDir });
     const added = store.addItems(resolved, groupId);
     const desktopCandidates = findDesktopCandidates(added.addedItems);
     return { ...added, desktopCandidates };
@@ -568,7 +593,7 @@ function setupIpcHandlers() {
         return { state: store.getState(), addedCount: 0, skippedCount: 0, desktopCandidates: [] };
       }
       const vaultDir = getVaultDir();
-      const resolved = await resolveFileEntriesBatch(result.filePaths, { app, shell, vaultDir });
+      const resolved = await resolveFileEntries(result.filePaths, { app, shell, vaultDir });
       const added = store.addItems(resolved, groupId);
       const desktopCandidates = findDesktopCandidates(added.addedItems);
       broadcastState(added.state);
@@ -671,18 +696,8 @@ function setupIpcHandlers() {
     return added;
   });
 
-  ipcMain.handle('deskbox:refresh-all-icons', async () => {
-    const items = store.getState().items;
-    const iconMap = await refreshItemsIcons(items, { app, shell });
-    let refreshedCount = 0;
-    for (const [itemId, iconDataUrl] of iconMap.entries()) {
-      store.updateItem(itemId, { iconDataUrl });
-      refreshedCount += 1;
-    }
-    const nextState = store.getState();
-    broadcastState(nextState);
-    return { ok: true, refreshedCount, state: nextState };
-  });
+  ipcMain.handle('deskbox:refresh-all-icons', () => refreshIcons('all'));
+  ipcMain.handle('deskbox:refresh-icon', (_event, id) => refreshIcons('one', id));
 
   ipcMain.handle('deskbox:pick-custom-icon', async (_event, itemId) => {
     if (!mainWindow || mainWindow.isDestroyed()) return { ok: false };
@@ -707,7 +722,7 @@ function setupIpcHandlers() {
         }
       }
       if (!dataUrl) return { ok: false, error: '无法读取所选图片' };
-      const res = store.updateItem(itemId, { iconDataUrl: dataUrl });
+      const res = store.updateItem(itemId, { iconDataUrl: dataUrl, customIcon: true });
       broadcastState(res.state);
       return { ok: true, state: res.state };
     } finally {
@@ -855,8 +870,21 @@ function setupIpcHandlers() {
     return store.deleteGroup(groupId);
   });
 
+  // Slider previews carry only one number. They never rewrite the icon
+  // database, reset the icon animations, or rebuild the tray menu.
+  function sendDiscOpacity(value) {
+    if (mainWindow && !mainWindow.isDestroyed() && Number.isFinite(value)) {
+      mainWindow.webContents.send('deskbox:disc-opacity', Math.max(0, Math.min(1, value)));
+    }
+  }
+  ipcMain.on('deskbox:preview-disc-opacity', (_event, value) => sendDiscOpacity(value));
+
   ipcMain.handle('deskbox:update-settings', (_event, patch) => {
     const nextState = store.updateSettings(patch);
+    if ('discOpacity' in patch && Object.keys(patch).length === 1) {
+      sendDiscOpacity(nextState.settings.discOpacity);
+      return nextState;
+    }
     if ('alwaysOnTop' in patch) applyAlwaysOnTop(patch.alwaysOnTop);
     if ('launchAtStartup' in patch) applyStartupSetting(patch.launchAtStartup);
     if ('shortcut' in patch) registerGlobalToggleShortcut(patch.shortcut);
@@ -901,28 +929,20 @@ app.whenReady().then(() => {
   createWindow();
   createTray();
 
-  const stateSnapshot = store.getState();
-  const settings = stateSnapshot.settings;
-  registerGlobalToggleShortcut(settings.shortcut);
-
-  // Automatically upgrade & heal all existing icons once with v5 UTF-8/Shell-COM icon engine
-  if (process.platform === 'win32' && settings.iconEngineVersion !== 5) {
+  // Only review old entries automatically once. Never replace a normal old
+  // image by guessing whether it was manually selected in 1.1.4.
+  const marker = path.join(app.getPath('userData'), 'iconfix-v2-reviewed');
+  if (gotLock && process.platform === 'win32' && !fs.existsSync(marker)) {
     setTimeout(async () => {
-      try {
-        const currentItems = store.getState().items;
-        if (currentItems.length > 0) {
-          const iconMap = await refreshItemsIcons(currentItems, { app, shell });
-          for (const [itemId, iconDataUrl] of iconMap.entries()) {
-            store.updateItem(itemId, { iconDataUrl });
-          }
-        }
-        const updatedState = store.updateSettings({ iconEngineVersion: 5 });
-        broadcastState(updatedState);
-      } catch (err) {
-        console.warn('[DeskBox] Auto icon heal failed:', err.message);
+      const res = await refreshIcons('auto');
+      if (res && res.ok) {
+        try { fs.writeFileSync(marker, '1', { flag: 'wx' }); } catch {}
       }
-    }, 1000);
+    }, 1400);
   }
+
+  const settings = store.getState().settings;
+  registerGlobalToggleShortcut(settings.shortcut);
 });
 
 app.on('will-quit', () => {

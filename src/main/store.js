@@ -19,7 +19,7 @@ const DEFAULT_SETTINGS = {
   shortcut: 'Alt+Space',
   iconSize: 'medium', // 'small' | 'medium' | 'large'
   capsuleLabel: '收纳盒',
-  discOpacity: 0.62, // 0.2 ~ 0.95
+  discOpacity: 0.62, // 0 = clear, 1 = opaque
   particleTrail: true,
   fxColor: 'ice-blue', // 'ice-blue' | 'silver'
   autoHideEdge: true,
@@ -84,8 +84,10 @@ class DeskBoxStore {
       const tmpPath = `${this.filePath}.tmp`;
       fs.writeFileSync(tmpPath, JSON.stringify(this.data, null, 2), 'utf8');
       fs.renameSync(tmpPath, this.filePath);
+      return true;
     } catch (err) {
       console.error('[DeskBoxStore] Failed to save data:', err.message);
+      return false;
     }
   }
 
@@ -99,10 +101,13 @@ class DeskBoxStore {
 
   updateSettings(patch) {
     if (!patch || typeof patch !== 'object') return this.getState();
-    this.data.settings = {
-      ...this.data.settings,
-      ...patch
-    };
+    const next = { ...this.data.settings, ...patch };
+    if ('discOpacity' in patch) {
+      next.discOpacity = Number.isFinite(patch.discOpacity)
+        ? Math.min(1, Math.max(0, patch.discOpacity))
+        : this.data.settings.discOpacity;
+    }
+    this.data.settings = next;
     this.save();
     return this.getState();
   }
@@ -187,6 +192,8 @@ class DeskBoxStore {
         isDirectory: Boolean(entry.isDirectory),
         groupId,
         iconDataUrl: entry.iconDataUrl || null,
+        iconReviewed: !!entry.iconDataUrl,
+        customIcon: false,
         addedAt: Date.now(),
         launchCount: 0,
         lastLaunchedAt: null
@@ -213,9 +220,55 @@ class DeskBoxStore {
     }
     if (typeof patch.iconDataUrl === 'string' || patch.iconDataUrl === null) {
       item.iconDataUrl = patch.iconDataUrl;
+      if (typeof patch.customIcon === 'boolean') item.customIcon = patch.customIcon;
     }
     this.save();
     return { state: this.getState(), item: { ...item } };
+  }
+
+  // Keep launch paths, ordering, user names and any concurrent edits intact.
+  applyIconRefresh(snapshot, images, mode) {
+    const prior = new Map(snapshot.map(v => [v.id, v]));
+    const next = [];
+    let changed = 0, unchanged = 0, missing = 0;
+    for (const item of this.data.items) {
+      const old = prior.get(item.id);
+      if (!old || old.iconDataUrl !== item.iconDataUrl || old.customIcon !== item.customIcon ||
+          (mode !== 'one' && item.customIcon)) {
+        next.push(item);
+        continue;
+      }
+      const url = images.get(item.id);
+      if (!url || !url.startsWith('data:image/png;base64,')) {
+        next.push(item);
+        missing++;
+        continue;
+      }
+      if (item.iconDataUrl === url && !item.customIcon) {
+        next.push(item);
+        unchanged++;
+      } else {
+        next.push({ ...item, iconDataUrl: url, customIcon: false, iconReviewed: true });
+        changed++;
+      }
+    }
+    if (changed) {
+      try {
+        const backup = path.join(path.dirname(this.filePath), 'deskbox-data.before-iconfix.json');
+        if (fs.existsSync(this.filePath) && !fs.existsSync(backup)) {
+          fs.copyFileSync(this.filePath, backup, fs.constants.COPYFILE_EXCL);
+        }
+      } catch {
+        return { ok: false, error: '备份失败，已保留原图标' };
+      }
+      const previous = this.data.items;
+      this.data.items = next;
+      if (!this.save()) {
+        this.data.items = previous;
+        return { ok: false, error: '保存失败，已保留原图标' };
+      }
+    }
+    return { ok: true, refreshedCount: changed, unchanged, missing, state: this.getState() };
   }
 
   removeItem(itemId) {

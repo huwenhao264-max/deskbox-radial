@@ -45,6 +45,7 @@ contextBridge.exposeInMainWorld('deskboxAPI', {
   startDragOut: (itemId) => ipcRenderer.send('deskbox:start-drag-out', itemId),
   restoreToDesktop: (itemId) => ipcRenderer.invoke('deskbox:restore-to-desktop', itemId),
   addSystemEntries: (keys) => ipcRenderer.invoke('deskbox:add-system-entries', keys),
+  refreshIcon: (id) => ipcRenderer.invoke('deskbox:refresh-icon', id),
   refreshAllIcons: () => ipcRenderer.invoke('deskbox:refresh-all-icons'),
   pickCustomIcon: (itemId) => ipcRenderer.invoke('deskbox:pick-custom-icon', itemId),
 
@@ -54,6 +55,12 @@ contextBridge.exposeInMainWorld('deskboxAPI', {
   deleteGroup: (groupId) => ipcRenderer.invoke('deskbox:delete-group', groupId),
 
   // Settings
+  previewDiscOpacity: value => ipcRenderer.send('deskbox:preview-disc-opacity', value),
+  onDiscOpacity: callback => {
+    const listener = (_event, value) => callback(value);
+    ipcRenderer.on('deskbox:disc-opacity', listener);
+    return () => ipcRenderer.removeListener('deskbox:disc-opacity', listener);
+  },
   updateSettings: (patch) => ipcRenderer.invoke('deskbox:update-settings', patch),
   openSettings: () => ipcRenderer.invoke('deskbox:open-settings'),
   closeSettings: () => ipcRenderer.send('deskbox:close-settings'),

@@ -275,7 +275,7 @@
 <body>
   <div class="card">
     <div class="header">
-      <span class="header-title">DeskBox 圆盘设置</span>
+      <span class="header-title">DeskBox 圆盘设置 · 0–100%</span>
       <button id="btnClose" class="close-btn" title="关闭设置 (Esc)">×</button>
     </div>
 
@@ -289,10 +289,10 @@
 
       <div class="slider-row">
         <div class="slider-head">
-          <span>圆盘透明度</span>
+          <label for="optDiscOpacity">圆盘透明度</label>
           <span id="opacityValue" class="slider-val">62%</span>
         </div>
-        <input type="range" id="optDiscOpacity" class="dark-range" min="20" max="95" step="1" value="62" />
+        <input type="range" id="optDiscOpacity" class="dark-range" min="0" max="100" step="1" value="62" title="0% 全透明，100% 不透明" />
       </div>
 
       <label class="row">
@@ -387,6 +387,7 @@
     const elSysMask = document.getElementById('sysEntriesMask');
     let toastTimer = null;
     let currentItemCount = 0;
+    let opacityDragging = false;
     let existingPaths = new Set();
 
     function showToast(msg) {
@@ -401,9 +402,12 @@
       currentItemCount = items.length;
       existingPaths = new Set(items.map((i) => String(i.path || '').toLowerCase()));
       const s = (state && state.settings) || {};
-      const pct = Math.round((typeof s.discOpacity === 'number' ? s.discOpacity : 0.62) * 100);
-      elOpacity.value = String(pct);
-      elOpacityVal.textContent = `${pct}%`;
+      if (!opacityDragging) {
+        const value = Number.isFinite(s.discOpacity) ? s.discOpacity : 0.62;
+        const pct = Math.max(0, Math.min(100, Math.round(value * 100)));
+        elOpacity.value = String(pct);
+        elOpacityVal.textContent = `${pct}%`;
+      }
 
       document.getElementById('optParticleTrail').checked = s.particleTrail !== false;
       const fxColor = s.fxColor || 'ice-blue';
@@ -431,10 +435,20 @@
     });
 
     elOpacity.addEventListener('input', (e) => {
+      opacityDragging = true;
       const pct = Number(e.target.value);
       elOpacityVal.textContent = `${pct}%`;
-      api.updateSettings({ discOpacity: Math.round(pct) / 100 });
+      api.previewDiscOpacity(pct / 100);
     });
+    // Keep the icons steady while dragging. Save the final value on release.
+    function commitDiscOpacity() {
+      if (!opacityDragging) return;
+      opacityDragging = false;
+      api.updateSettings({ discOpacity: Number(elOpacity.value) / 100 });
+    }
+    elOpacity.addEventListener('change', commitDiscOpacity);
+    elOpacity.addEventListener('blur', commitDiscOpacity);
+    window.addEventListener('pagehide', commitDiscOpacity);
 
     document.getElementById('optParticleTrail').addEventListener('change', (e) => {
       api.updateSettings({ particleTrail: e.target.checked });
@@ -539,11 +553,15 @@
       btn.textContent = '正在刷新修复图标...';
       try {
         const res = await api.refreshAllIcons();
-        if (res && res.refreshedCount > 0) {
-          showToast(`已刷新修复 ${res.refreshedCount} 个图标`);
+        if (!res || !res.ok) {
+          showToast((res && res.error) || '未能刷新，已保留原图标');
+        } else if (res.refreshedCount || res.missing || res.unchanged) {
+          showToast(`已更新 ${res.refreshedCount} 个，保留 ${res.unchanged + res.missing} 个`);
         } else {
           showToast('没有可刷新的图标');
         }
+      } catch {
+        showToast('刷新失败，已保留原图标');
       } finally {
         btn.disabled = false;
         btn.textContent = oldText;

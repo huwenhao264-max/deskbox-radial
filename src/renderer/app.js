@@ -106,8 +106,9 @@ function setExpandedUI(expanded) {
 }
 
 function applyDiscOpacity(value) {
-  const numeric = typeof value === 'number' && !Number.isNaN(value) ? value : 0.62;
-  const clamped = Math.max(0.2, Math.min(0.95, numeric));
+  const numeric = Number.isFinite(value) ? value : 0.62;
+  const clamped = Math.max(0, Math.min(1, numeric));
+  document.body.dataset.discClear = String(clamped === 0);
   document.documentElement.style.setProperty('--disc-opacity', clamped.toFixed(2));
 }
 
@@ -479,6 +480,25 @@ function openItemContextMenu(x, y, item) {
         }
       }
     },
+    ...(item.ext === '.sys' ? [] : [{
+      label: item.customIcon ? '恢复应用原图标' : '刷新此图标',
+      onClick: async () => {
+        showToast('正在读取图标…');
+        try {
+          const res = await api.refreshIcon(item.id);
+          if (!res.ok) return showToast(res.error || '未能刷新，已保留原图标');
+          if (res.refreshedCount) {
+            appState = res.state;
+            renderAll();
+            showToast('已更新图标');
+          } else if (res.unchanged) {
+            showToast('图标与原来相同');
+          } else {
+            showToast('未找到新图标，已保留原图标');
+          }
+        } catch { showToast('读取失败，已保留原图标'); }
+      }
+    }]),
     {
       label: '自定义图标',
       onClick: async () => {
@@ -674,6 +694,10 @@ setupWindowDrag(elRadialDisc, {
 });
 
 // Main-process push listeners
+api.onDiscOpacity(value => {
+  appState.settings.discOpacity = value;
+  applyDiscOpacity(value);
+});
 api.onExpandedChanged((expanded) => setExpandedUI(expanded));
 api.onStateUpdated((nextState) => {
   appState = nextState;
