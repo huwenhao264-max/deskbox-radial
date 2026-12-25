@@ -3,10 +3,10 @@ const path = require('path');
 const { execFile } = require('child_process');
 
 /**
- * PowerShell + Win32 PrivateExtractIconsW extractor:
- * Reads embedded 128x128 32-bit ARGB icon resources directly from .exe, .dll, and .ico files
- * (supporting both 0-based icon indices and negative resource IDs).
- * Never produces generic .lnk white-paper or shortcut-arrow overlay icons.
+ * PowerShell + Win32 PrivateExtractIconsW + DrawIconEx extractor:
+ * - Reads embedded 128x128 / 64x64 / 48x48 32-bit ARGB icons directly from .exe, .dll, .ico
+ * - Renders HICON via Win32 DrawIconEx (handles 256x256 PNG-compressed Vista/Win11 icons without .NET ToBitmap errors)
+ * - Auto-discovers sibling .ico files (e.g. app.ico / <name>.ico) if an .exe embeds no icon
  */
 const PS_ICON_SCRIPT = `
 param([string]$InputJson)
@@ -32,9 +32,24 @@ public class DeskBoxPeIconExtractor {
     uint nIcons,
     uint flags);
 
+  [DllImport("user32.dll", SetLastError = true)]
+  [return: MarshalAs(UnmanagedType.Bool)]
+  static extern bool DrawIconEx(
+    IntPtr hdc,
+    int xLeft,
+    int yTop,
+    IntPtr hIcon,
+    int cxWidth,
+    int cyWidth,
+    uint istepIfAniCur,
+    IntPtr hbrFlickerFreeDraw,
+    uint diFlags);
+
   [DllImport("user32.dll")]
   [return: MarshalAs(UnmanagedType.Bool)]
   static extern bool DestroyIcon(IntPtr hIcon);
+
+  const uint DI_NORMAL = 0x0003;
 
   static string BitmapToDataUrl(Bitmap bmp) {
     if (bmp == null) return "";
@@ -44,11 +59,63 @@ public class DeskBoxPeIconExtractor {
     }
   }
 
+  static string RenderHIcon(IntPtr hIcon, int size) {
+    if (hIcon == IntPtr.Zero) return "";
+    try {
+      using (Bitmap bmp = new Bitmap(size, size, PixelFormat.Format32bppArgb)) {
+        using (Graphics g = Graphics.FromImage(bmp)) {
+          g.Clear(Color.Transparent);
+          IntPtr hdc = g.GetHdc();
+          try {
+            DrawIconEx(hdc, 0, 0, hIcon, size, size, 0, IntPtr.Zero, DI_NORMAL);
+          } finally {
+            g.ReleaseHdc(hdc);
+          }
+        }
+        return BitmapToDataUrl(bmp);
+      }
+    } catch {
+      try {
+        using (Icon ico = Icon.FromHandle(hIcon))
+        using (Bitmap bmp = ico.ToBitmap()) {
+          return BitmapToDataUrl(bmp);
+        }
+      } catch {
+        return "";
+      }
+    }
+  }
+
+  static string TryExtractFromBinary(string filePath, int iconIndex, int size) {
+    int[] sizes = new int[] { size, 64, 48, 32 };
+    int[] indices = iconIndex != 0 ? new int[] { iconIndex, 0 } : new int[] { 0 };
+    foreach (int idx in indices) {
+      foreach (int s in sizes) {
+        IntPtr[] hIcons = new IntPtr[1];
+        uint[] iconIds = new uint[1];
+        try {
+          uint count = PrivateExtractIcons(filePath, idx, s, s, hIcons, iconIds, 1, 0);
+          if (count > 0 && hIcons[0] != IntPtr.Zero) {
+            try {
+              string dataUrl = RenderHIcon(hIcons[0], s);
+              if (!string.IsNullOrEmpty(dataUrl)) return dataUrl;
+            } finally {
+              DestroyIcon(hIcons[0]);
+            }
+          }
+        } catch {}
+      }
+    }
+    return "";
+  }
+
   public static string ExtractBase64(string filePath, int iconIndex, int size) {
     if (string.IsNullOrEmpty(filePath) || !File.Exists(filePath)) return "";
 
-    // 1) Direct .ico file
+    // 1) Direct .ico file (via PrivateExtractIcons + DrawIconEx for full 256px PNG-ico support)
     if (filePath.EndsWith(".ico", StringComparison.OrdinalIgnoreCase)) {
+      string icoRes = TryExtractFromBinary(filePath, 0, size);
+      if (!string.IsNullOrEmpty(icoRes)) return icoRes;
       try {
         using (Icon ico = new Icon(filePath, new Size(size, size)))
         using (Bitmap bmp = ico.ToBitmap()) {
@@ -57,28 +124,30 @@ public class DeskBoxPeIconExtractor {
       } catch {}
     }
 
-    // 2) Direct PE resource extraction (.exe / .dll / .ico) at high resolution (128 -> 64 -> 48)
-    int[] sizes = new int[] { size, 64, 48, 32 };
-    foreach (int s in sizes) {
-      IntPtr[] hIcons = new IntPtr[1];
-      uint[] iconIds = new uint[1];
+    // 2) Direct PE resource extraction (.exe / .dll)
+    string peRes = TryExtractFromBinary(filePath, iconIndex, size);
+    if (!string.IsNullOrEmpty(peRes)) return peRes;
+
+    // 3) Check sibling .ico files next to the .exe (e.g., DingTalk / Electron / custom apps)
+    if (filePath.EndsWith(".exe", StringComparison.OrdinalIgnoreCase)) {
       try {
-        uint count = PrivateExtractIcons(filePath, iconIndex, s, s, hIcons, iconIds, 1, 0);
-        if (count > 0 && hIcons[0] != IntPtr.Zero) {
-          try {
-            using (Icon ico = Icon.FromHandle(hIcons[0]))
-            using (Bitmap bmp = ico.ToBitmap()) {
-              return BitmapToDataUrl(bmp);
-            }
-          } finally {
-            DestroyIcon(hIcons[0]);
+        string dir = Path.GetDirectoryName(filePath);
+        string stem = Path.GetFileNameWithoutExtension(filePath);
+        string[] siblingCandidates = new string[] {
+          Path.Combine(dir, stem + ".ico"),
+          Path.Combine(dir, "app.ico"),
+          Path.Combine(dir, "logo.ico"),
+          Path.Combine(dir, "icon.ico")
+        };
+        foreach (string sib in siblingCandidates) {
+          if (File.Exists(sib)) {
+            string sibRes = TryExtractFromBinary(sib, 0, size);
+            if (!string.IsNullOrEmpty(sibRes)) return sibRes;
           }
         }
       } catch {}
-    }
 
-    // 3) Fallback: ExtractAssociatedIcon for .exe
-    if (filePath.EndsWith(".exe", StringComparison.OrdinalIgnoreCase)) {
+      // 4) Last-resort fallback: ExtractAssociatedIcon
       try {
         using (Icon ico = Icon.ExtractAssociatedIcon(filePath)) {
           if (ico != null) {
@@ -124,9 +193,7 @@ function makeSpecKey(filePath, index = 0) {
 
 /**
  * Batch-extract high-resolution 128x128 transparent PNG icons directly from
- * .exe / .dll / .ico PE resources on Windows using PrivateExtractIconsW.
- * specs: Array<{ path: string, index?: number }>
- * Returns Map<specKey, dataUrl>
+ * .exe / .dll / .ico PE resources on Windows using PrivateExtractIconsW + DrawIconEx.
  */
 async function extractWindowsIconsBatch(specs, tempDir) {
   const map = new Map();
@@ -141,7 +208,6 @@ async function extractWindowsIconsBatch(specs, tempDir) {
     const idx = (typeof s === 'object' && s && Number.isFinite(s.index)) ? s.index : 0;
     if (!p || typeof p !== 'string' || !p.trim()) continue;
     const ext = path.extname(p).toLowerCase();
-    // Only run PE icon extraction on real icon containers (.exe, .dll, .ico)
     if (ext !== '.exe' && ext !== '.dll' && ext !== '.ico') continue;
     const key = makeSpecKey(p, idx);
     if (seen.has(key)) continue;
@@ -251,7 +317,6 @@ $result | ConvertTo-Json -Compress
 
 /**
  * Batch-resolve official high-res PNG logos for Microsoft Store / UWP apps by display name.
- * Returns Map<appName, dataUrl>.
  */
 async function extractUwpAppIconsBatch(appNames, tempDir) {
   const map = new Map();
