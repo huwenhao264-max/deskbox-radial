@@ -105,3 +105,64 @@ test('resolveSystemEntries resolves built-in Windows system entries with SVG ico
   assert.ok(entries[0].iconDataUrl.startsWith('data:image/svg+xml;base64,'));
   assert.equal(entries[1].name, '回收站');
 });
+
+test('extractItemsIconsWin32 extracts icons for Chinese-named .exe, .lnk, .ico, and Drive shortcuts on Windows', async (t) => {
+  if (process.platform !== 'win32') {
+    t.skip('Windows-only native icon extraction test');
+    return;
+  }
+  const { execFileSync } = require('node:child_process');
+  const { extractItemsIconsWin32 } = require('../src/main/winIconExtractor');
+
+  const baseDir = createTempDir();
+  const cnDir = path.join(baseDir, '测试中文目录_收纳盒');
+  fs.mkdirSync(cnDir, { recursive: true });
+
+  // 1) Copy explorer.exe (guaranteed embedded 256px PNG icon on all Windows versions) to a Chinese-named .exe
+  const winRoot = process.env.SystemRoot || 'C:\\Windows';
+  const sysExplorer = path.join(winRoot, 'explorer.exe');
+  const sysNotepad = path.join(winRoot, 'System32', 'notepad.exe');
+  const cnExe = path.join(cnDir, 'DeskBox 桌面收纳盒.exe');
+  fs.copyFileSync(sysExplorer, cnExe);
+
+  // 2) Copy assets/icon.ico to a Chinese-named .ico ("飞书图标.ico")
+  const srcIco = path.join(__dirname, '../assets/icon.ico');
+  const cnIco = path.join(cnDir, '飞书图标.ico');
+  fs.copyFileSync(srcIco, cnIco);
+
+  // 3) Create real .lnk shortcuts via PowerShell WScript.Shell (including Chinese .exe, custom .ico, and Drive C:\)
+  const lnkExe = path.join(cnDir, '钉钉测试_快捷方式.lnk');
+  const lnkIco = path.join(cnDir, '飞书测试_快捷方式.lnk');
+  const lnkDrive = path.join(cnDir, 'G (lh) - 快捷方式.lnk');
+
+  const psMakeLinks = path.join(baseDir, 'make_links.ps1');
+  const psContent = [
+    '$ws = New-Object -ComObject WScript.Shell',
+    `$s1 = $ws.CreateShortcut('${lnkExe.replace(/'/g, "''")}')`,
+    `$s1.TargetPath = '${cnExe.replace(/'/g, "''")}'`,
+    '$s1.Save()',
+    `$s2 = $ws.CreateShortcut('${lnkIco.replace(/'/g, "''")}')`,
+    `$s2.TargetPath = '${sysNotepad.replace(/'/g, "''")}'`,
+    `$s2.IconLocation = '${cnIco.replace(/'/g, "''")},0'`,
+    '$s2.Save()',
+    `$s3 = $ws.CreateShortcut('${lnkDrive.replace(/'/g, "''")}')`,
+    "$s3.TargetPath = 'C:\\'",
+    '$s3.Save()'
+  ].join('\r\n');
+  fs.writeFileSync(psMakeLinks, '\uFEFF' + psContent, 'utf8');
+  execFileSync('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', psMakeLinks]);
+
+  const iconMap = await extractItemsIconsWin32([
+    { id: '0', lnkPath: '', targetPath: cnExe, name: 'DeskBox 桌面收纳盒' },
+    { id: '1', lnkPath: lnkExe, targetPath: cnExe, name: '钉钉' },
+    { id: '2', lnkPath: lnkIco, targetPath: '', name: '飞书' },
+    { id: '3', lnkPath: lnkDrive, targetPath: '', name: 'G (lh) - 快捷方式' },
+    { id: '4', lnkPath: '', targetPath: sysNotepad, name: '记事本' }
+  ], baseDir);
+
+  assert.ok(iconMap.get('0') && iconMap.get('0').startsWith('data:image/png;base64,'), 'Chinese .exe icon extracted');
+  assert.ok(iconMap.get('1') && iconMap.get('1').startsWith('data:image/png;base64,'), 'Chinese .lnk -> .exe icon extracted');
+  assert.ok(iconMap.get('2') && iconMap.get('2').startsWith('data:image/png;base64,'), 'Custom .ico .lnk icon extracted');
+  assert.ok(iconMap.get('3') && iconMap.get('3').startsWith('data:image/png;base64,'), 'Drive .lnk PIDL icon extracted');
+  assert.ok(iconMap.get('4') && iconMap.get('4').startsWith('data:image/png;base64,'), 'System32 .mun exe icon extracted');
+});

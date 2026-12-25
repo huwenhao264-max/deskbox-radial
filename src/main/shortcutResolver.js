@@ -1,7 +1,7 @@
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
-const { expandWindowsEnv, makeSpecKey, extractWindowsIconsBatch, extractUwpAppIconsBatch } = require('./winIconExtractor');
+const { expandWindowsEnv, extractItemsIconsWin32 } = require('./winIconExtractor');
 
 /**
  * Copy a .lnk or .url shortcut into DeskBox's managed vault directory
@@ -59,7 +59,7 @@ function getDisplayName(filePath) {
 }
 
 /**
- * Extract native icon Data URL via Electron's app.getFileIcon (fallback for folders/docs).
+ * Extract native icon Data URL via Electron's app.getFileIcon (non-Windows fallback only).
  */
 async function extractIconDataUrl(electronApp, filePath) {
   if (!electronApp || typeof electronApp.getFileIcon !== 'function') return null;
@@ -75,148 +75,106 @@ async function extractIconDataUrl(electronApp, filePath) {
 }
 
 /**
- * Inspect a file/shortcut and return ordered PE icon extraction candidates [{ path, index }]
- * plus resolved targetPath.
+ * Read targetPath from a shortcut when possible.
  */
-function collectIconCandidates(filePath, { shell } = {}) {
-  const ext = path.extname(filePath).toLowerCase();
-  let targetPath = filePath;
-  const specs = [];
-
+function resolveTargetPath(filePath, ext, shell) {
   if (ext === '.lnk' && shell && typeof shell.readShortcutLink === 'function') {
     try {
       const details = shell.readShortcutLink(filePath);
-      if (details) {
-        if (details.icon) {
-          const expandedIcon = expandWindowsEnv(details.icon);
-          const idx = Number.isFinite(details.iconIndex) ? details.iconIndex : 0;
-          if (fs.existsSync(expandedIcon)) {
-            specs.push({ path: expandedIcon, index: idx });
-          }
-        }
-        if (details.target) {
-          const expandedTarget = expandWindowsEnv(details.target);
-          targetPath = expandedTarget;
-          if (fs.existsSync(expandedTarget)) {
-            specs.push({ path: expandedTarget, index: 0 });
-          }
-        }
+      if (details && details.target) {
+        return expandWindowsEnv(details.target);
       }
     } catch {
-      // ignore
+      // UWP / PIDL-only / MSI shortcuts throw in Electron's readShortcutLink; handled natively in Win32 COM
     }
   } else if (ext === '.url') {
     const parsed = parseUrlShortcut(filePath);
-    if (parsed.url) targetPath = parsed.url;
-    if (parsed.iconFile && fs.existsSync(parsed.iconFile)) {
-      specs.push({ path: parsed.iconFile, index: parsed.iconIndex || 0 });
+    if (parsed.url) return parsed.url;
+  }
+  return filePath;
+}
+
+/**
+ * Resolve an array of file paths in one fast batch (preserving exact Desktop icons for all items).
+ */
+async function resolveFileEntriesBatch(filePaths, { app, shell, vaultDir } = {}) {
+  if (!Array.isArray(filePaths) || filePaths.length === 0) return [];
+
+  const preliminary = [];
+  const winRequests = [];
+
+  for (const fp of filePaths) {
+    if (!fp || typeof fp !== 'string') continue;
+    let stat = null;
+    try {
+      stat = fs.statSync(fp);
+    } catch {
+      continue;
     }
-  } else if (ext === '.exe' || ext === '.dll' || ext === '.ico') {
-    specs.push({ path: filePath, index: 0 });
+
+    const isDirectory = stat.isDirectory();
+    const ext = isDirectory ? '' : path.extname(fp).toLowerCase();
+    const name = getDisplayName(fp);
+    const targetPath = isDirectory ? fp : resolveTargetPath(fp, ext, shell);
+    const vaultPath = (!isDirectory && (ext === '.lnk' || ext === '.url') && vaultDir)
+      ? backupShortcutToVault(fp, vaultDir)
+      : null;
+
+    const reqId = String(preliminary.length);
+    const lnkForIcon = (ext === '.lnk' || ext === '.url') ? (vaultPath || fp) : '';
+    const targetForIcon = (!targetPath || /^[a-zA-Z][a-zA-Z0-9+.-]*:\/\//.test(targetPath))
+      ? (isDirectory ? fp : (ext === '.lnk' || ext === '.url' ? '' : fp))
+      : targetPath;
+
+    winRequests.push({
+      id: reqId,
+      lnkPath: lnkForIcon,
+      targetPath: targetForIcon,
+      name
+    });
+
+    preliminary.push({
+      reqId,
+      name,
+      path: fp,
+      vaultPath,
+      targetPath,
+      ext,
+      isDirectory
+    });
   }
 
-  const imageres = process.platform === 'win32'
-    ? path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'imageres.dll')
-    : null;
+  const iconMap = process.platform === 'win32'
+    ? await extractItemsIconsWin32(winRequests, app ? app.getPath('temp') : null)
+    : new Map();
 
-  const isDriveOrShare = (p) => {
-    if (!p || typeof p !== 'string') return false;
-    return /^[a-zA-Z]:\\?$/.test(p.trim()) || /^\\\\[^\\]+\\[^\\]+/.test(p.trim());
-  };
-
-  if (specs.length === 0 && imageres && fs.existsSync(imageres)) {
-    if (isDriveOrShare(targetPath)) {
-      // Network share (31) or local drive (30)
-      const isUnc = /^\\\\/.test(targetPath.trim());
-      specs.push({ path: imageres, index: isUnc ? 31 : 30 });
-    } else if (targetPath && fs.existsSync(targetPath)) {
-      try {
-        if (fs.statSync(targetPath).isDirectory()) {
-          specs.push({ path: imageres, index: 3 }); // Standard Windows yellow folder
-        }
-      } catch {
-        // ignore
-      }
+  const results = [];
+  for (const item of preliminary) {
+    let iconDataUrl = iconMap.get(item.reqId) || null;
+    if (!iconDataUrl && item.ext !== '.lnk') {
+      const fbTarget = (item.targetPath && fs.existsSync(item.targetPath)) ? item.targetPath : item.path;
+      iconDataUrl = await extractIconDataUrl(app, fbTarget);
     }
+    results.push({
+      name: item.name,
+      path: item.path,
+      vaultPath: item.vaultPath,
+      targetPath: item.targetPath,
+      ext: item.ext,
+      isDirectory: item.isDirectory,
+      iconDataUrl
+    });
   }
 
-  return { targetPath, specs };
+  return results;
 }
 
 /**
  * Resolve a single file/folder/shortcut path into a DeskBox item descriptor.
  */
-async function resolveFileEntry(filePath, { app, shell, vaultDir, iconCache } = {}) {
-  if (!filePath || typeof filePath !== 'string') return null;
-
-  let stat = null;
-  try {
-    stat = fs.statSync(filePath);
-  } catch {
-    return null;
-  }
-
-  const isDirectory = stat.isDirectory();
-  const ext = isDirectory ? '' : path.extname(filePath).toLowerCase();
-  const name = getDisplayName(filePath);
-  let targetPath = filePath;
-  let specs = [];
-  let vaultPath = null;
-
-  if (!isDirectory) {
-    const info = collectIconCandidates(filePath, { shell });
-    targetPath = info.targetPath;
-    specs = info.specs;
-    if ((ext === '.lnk' || ext === '.url') && vaultDir) {
-      vaultPath = backupShortcutToVault(filePath, vaultDir);
-    }
-  }
-
-  // 1) Direct PE/ICO high-res icon extraction (never produces white-paper .lnk arrow icons)
-  let iconDataUrl = null;
-  if (specs.length > 0) {
-    const batch = (iconCache && iconCache.size > 0)
-      ? iconCache
-      : (process.platform === 'win32'
-        ? await extractWindowsIconsBatch(specs, app ? app.getPath('temp') : null)
-        : new Map());
-    for (const sp of specs) {
-      const key = makeSpecKey(sp.path, sp.index);
-      if (batch.has(key)) {
-        iconDataUrl = batch.get(key);
-        break;
-      }
-    }
-  }
-
-  // 2) If PE extraction found nothing (e.g., Microsoft Store UWP app like ChatGPT / HP), resolve official UWP PNG logo
-  if (!iconDataUrl && !isDirectory && process.platform === 'win32') {
-    const uwpMap = await extractUwpAppIconsBatch([name], app ? app.getPath('temp') : null);
-    if (uwpMap.has(name)) {
-      iconDataUrl = uwpMap.get(name);
-    }
-  }
-
-  // 3) Fallback to Electron app.getFileIcon on targetPath (for folders, documents, or non-PE targets)
-  if (!iconDataUrl) {
-    const fallbackPath = (targetPath && fs.existsSync(targetPath) && !targetPath.toLowerCase().endsWith('.ico'))
-      ? targetPath
-      : filePath;
-    iconDataUrl = await extractIconDataUrl(app, fallbackPath);
-  }
-  if (!iconDataUrl && filePath !== targetPath) {
-    iconDataUrl = await extractIconDataUrl(app, filePath);
-  }
-
-  return {
-    name,
-    path: filePath,
-    vaultPath,
-    targetPath,
-    ext,
-    isDirectory,
-    iconDataUrl
-  };
+async function resolveFileEntry(filePath, options = {}) {
+  const list = await resolveFileEntriesBatch([filePath], options);
+  return list[0] || null;
 }
 
 /**
@@ -259,101 +217,56 @@ async function scanDesktopShortcuts({ app, shell, vaultDir } = {}) {
     }
   }
 
-  // Pre-collect all PE/ICO icon specs so one single PowerShell batch extracts every icon fast
-  const allSpecs = [];
-  for (const fp of filePaths) {
-    const { specs } = collectIconCandidates(fp, { shell });
-    allSpecs.push(...specs);
-  }
-
-  const iconCache = process.platform === 'win32'
-    ? await extractWindowsIconsBatch(allSpecs, app ? app.getPath('temp') : null)
-    : new Map();
-
-  const results = [];
-  for (const fullPath of filePaths) {
-    const resolved = await resolveFileEntry(fullPath, { app, shell, vaultDir, iconCache });
-    if (resolved) results.push(resolved);
-  }
-
-  return results;
+  return resolveFileEntriesBatch(filePaths, { app, shell, vaultDir });
 }
 
 /**
- * Re-extract crisp native PE/ICO icons in one batch for all existing non-.sys items.
+ * Re-extract crisp native icons in one batch for all existing non-.sys items.
  * Returns Map<itemId, iconDataUrl>.
  */
-async function refreshItemsIcons(items, { app, shell } = {}) {
+async function refreshItemsIcons(items, { app } = {}) {
   const updated = new Map();
   if (!Array.isArray(items) || items.length === 0) return updated;
 
-  const itemSpecsMap = new Map(); // itemId -> { specs, fallbackPath }
-  const allSpecs = [];
+  const requests = [];
+  const idLookup = new Map(); // reqId -> item
 
-  for (const item of items) {
-    if (!item || item.ext === '.sys') continue;
-    const specs = [];
+  items.forEach((item, index) => {
+    if (!item || item.ext === '.sys') return;
+    const reqId = String(index);
     const lnkPath = (item.vaultPath && fs.existsSync(item.vaultPath))
       ? item.vaultPath
-      : ((item.path && fs.existsSync(item.path)) ? item.path : null);
+      : ((item.path && fs.existsSync(item.path) && (item.ext === '.lnk' || item.ext === '.url')) ? item.path : '');
 
-    let resolvedTarget = item.targetPath;
-
-    if (lnkPath) {
-      const info = collectIconCandidates(lnkPath, { shell });
-      specs.push(...info.specs);
-      if (info.targetPath && fs.existsSync(info.targetPath)) {
-        resolvedTarget = info.targetPath;
+    let targetPath = '';
+    if (item.targetPath && !/^[a-zA-Z][a-zA-Z0-9+.-]*:\/\//.test(item.targetPath)) {
+      // Do not pass a .lnk as targetPath
+      if (!item.targetPath.toLowerCase().endsWith('.lnk')) {
+        targetPath = item.targetPath;
       }
     }
-
-    if (resolvedTarget && fs.existsSync(resolvedTarget)) {
-      const ext = path.extname(resolvedTarget).toLowerCase();
-      if (ext === '.exe' || ext === '.dll' || ext === '.ico') {
-        specs.push({ path: resolvedTarget, index: 0 });
-      }
+    if (!targetPath && !lnkPath && item.path && !item.path.toLowerCase().endsWith('.lnk')) {
+      targetPath = item.path;
     }
 
-    itemSpecsMap.set(item.id, {
-      specs,
-      fallbackPath: (resolvedTarget && fs.existsSync(resolvedTarget)) ? resolvedTarget : lnkPath
+    requests.push({
+      id: reqId,
+      lnkPath,
+      targetPath,
+      name: item.name || ''
     });
-    allSpecs.push(...specs);
-  }
+    idLookup.set(reqId, item);
+  });
 
-  const batch = process.platform === 'win32'
-    ? await extractWindowsIconsBatch(allSpecs, app ? app.getPath('temp') : null)
+  if (requests.length === 0) return updated;
+
+  const winMap = process.platform === 'win32'
+    ? await extractItemsIconsWin32(requests, app ? app.getPath('temp') : null)
     : new Map();
 
-  const missingUwpItems = [];
-  for (const [itemId, { specs, fallbackPath }] of itemSpecsMap.entries()) {
-    let found = null;
-    for (const sp of specs) {
-      const key = makeSpecKey(sp.path, sp.index);
-      if (batch.has(key)) {
-        found = batch.get(key);
-        break;
-      }
-    }
-    if (found) {
-      updated.set(itemId, found);
-    } else {
-      const itemObj = items.find((i) => i.id === itemId);
-      if (itemObj) missingUwpItems.push({ item: itemObj, fallbackPath });
-    }
-  }
-
-  // Batch-resolve Microsoft Store / UWP app logos (e.g., ChatGPT, HP) for items with no PE icon
-  if (missingUwpItems.length > 0 && process.platform === 'win32') {
-    const uwpNames = missingUwpItems.map((x) => x.item.name);
-    const uwpMap = await extractUwpAppIconsBatch(uwpNames, app ? app.getPath('temp') : null);
-    for (const { item, fallbackPath } of missingUwpItems) {
-      if (uwpMap.has(item.name)) {
-        updated.set(item.id, uwpMap.get(item.name));
-      } else if (fallbackPath && !fallbackPath.toLowerCase().endsWith('.ico')) {
-        const fb = await extractIconDataUrl(app, fallbackPath);
-        if (fb) updated.set(item.id, fb);
-      }
+  for (const [reqId, item] of idLookup.entries()) {
+    if (winMap.has(reqId)) {
+      updated.set(item.id, winMap.get(reqId));
     }
   }
 
@@ -365,6 +278,7 @@ module.exports = {
   parseUrlShortcut,
   getDisplayName,
   resolveFileEntry,
+  resolveFileEntriesBatch,
   scanDesktopShortcuts,
   refreshItemsIcons
 };

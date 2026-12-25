@@ -15,7 +15,7 @@ const {
 } = require('electron');
 
 const { DeskBoxStore } = require('./store');
-const { resolveFileEntry, scanDesktopShortcuts, refreshItemsIcons } = require('./shortcutResolver');
+const { resolveFileEntriesBatch, scanDesktopShortcuts, refreshItemsIcons } = require('./shortcutResolver');
 const { resolveSystemEntries } = require('./systemEntries');
 
 // Window dimensions (includes shadow padding so transparent window doesn't clip glow)
@@ -545,11 +545,7 @@ function setupIpcHandlers() {
       return { state: store.getState(), addedCount: 0, skippedCount: 0, desktopCandidates: [] };
     }
     const vaultDir = getVaultDir();
-    const resolved = [];
-    for (const fp of filePaths) {
-      const entry = await resolveFileEntry(fp, { app, shell, vaultDir });
-      if (entry) resolved.push(entry);
-    }
+    const resolved = await resolveFileEntriesBatch(filePaths, { app, shell, vaultDir });
     const added = store.addItems(resolved, groupId);
     const desktopCandidates = findDesktopCandidates(added.addedItems);
     return { ...added, desktopCandidates };
@@ -572,11 +568,7 @@ function setupIpcHandlers() {
         return { state: store.getState(), addedCount: 0, skippedCount: 0, desktopCandidates: [] };
       }
       const vaultDir = getVaultDir();
-      const resolved = [];
-      for (const fp of result.filePaths) {
-        const entry = await resolveFileEntry(fp, { app, shell, vaultDir });
-        if (entry) resolved.push(entry);
-      }
+      const resolved = await resolveFileEntriesBatch(result.filePaths, { app, shell, vaultDir });
       const added = store.addItems(resolved, groupId);
       const desktopCandidates = findDesktopCandidates(added.addedItems);
       broadcastState(added.state);
@@ -909,8 +901,28 @@ app.whenReady().then(() => {
   createWindow();
   createTray();
 
-  const settings = store.getState().settings;
+  const stateSnapshot = store.getState();
+  const settings = stateSnapshot.settings;
   registerGlobalToggleShortcut(settings.shortcut);
+
+  // Automatically upgrade & heal all existing icons once with v5 UTF-8/Shell-COM icon engine
+  if (process.platform === 'win32' && settings.iconEngineVersion !== 5) {
+    setTimeout(async () => {
+      try {
+        const currentItems = store.getState().items;
+        if (currentItems.length > 0) {
+          const iconMap = await refreshItemsIcons(currentItems, { app, shell });
+          for (const [itemId, iconDataUrl] of iconMap.entries()) {
+            store.updateItem(itemId, { iconDataUrl });
+          }
+        }
+        const updatedState = store.updateSettings({ iconEngineVersion: 5 });
+        broadcastState(updatedState);
+      } catch (err) {
+        console.warn('[DeskBox] Auto icon heal failed:', err.message);
+      }
+    }, 1000);
+  }
 });
 
 app.on('will-quit', () => {
